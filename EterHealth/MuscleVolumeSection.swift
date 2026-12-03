@@ -38,6 +38,8 @@ struct MuscleVolumeSection: View {
                 }
                 Text("Cada eje agrupa músculos: Piernas combina cuádriceps, glúteos, isquios y gemelos; Brazos combina bíceps y tríceps. El porcentaje es la cobertura conjunta de la región, no el valor del músculo más trabajado.")
                     .font(.caption2).foregroundStyle(.secondary).lineSpacing(2)
+                Text("Mismo objetivo muscular de 7 días que el resumen. Solo sesiones con detalle de ejercicios; superar el 100% no diagnostica fatiga ni sobrecarga.")
+                    .font(.caption2).foregroundStyle(.secondary)
             }.cardStyle()
             VStack(alignment: .leading, spacing: 12) {
                 Text("Volumen de fuerza").font(.headline)
@@ -61,20 +63,9 @@ struct MuscleVolumeSection: View {
 
     static func combinedMuscleDistribution(imports: ImportStore, health: HealthStore,
                                            from start: Date, to end: Date) -> [String: Double] {
-        var result = imports.muscleDistribution(from: start, to: end)
-        for workout in health.recentWorkouts where workout.date >= start && workout.date < end {
-            // Evita el doble conteo del resumen que Hevy/éter también escriben en
-            // HealthKit (ver isHealthKitMirror) y restringe el conteo de series a
-            // trabajo de FUERZA: el cardio carga la pierna pero no produce series
-            // de hipertrofia (ese estímulo va como capa aparte, abajo).
-            guard !workout.source.localizedCaseInsensitiveContains("hevy"), !imports.isHealthKitMirror(workout) else { continue }
-            guard workout.activity == "Fuerza" || workout.activity == "Fuerza funcional" else { continue }
-            let equivalentSets = max(1, workout.durationMinutes / 5)
-            for (muscle, involvement) in workout.muscleGroups {
-                result[muscleBucket(muscle), default: 0] += equivalentSets * involvement
-            }
-        }
-        return result
+        // A duration-only HealthKit session cannot supply measured set counts.
+        // It still contributes to physiological load, not this volume ledger.
+        MuscleCoverage.regions(MuscleCoverage.accumulated(imports.workouts, from: start, to: end))
     }
 
     static func muscleBucket(_ muscle: String) -> String {
@@ -88,19 +79,7 @@ struct MuscleVolumeSection: View {
     /// Los mismos objetivos personales que usa StrengthSessionSummary,
     /// agregados únicamente donde la matriz combina varios músculos.
     static func cycleTargets(workouts: [ImportedWorkout], now: Date) -> [String: Double] {
-        let context = VolumeLandmarkLearning.context(workouts: workouts, now: now)
-        func mav(_ muscle: String) -> Double {
-            MuscleVolumeLandmarkTable.landmarks(
-                for: muscle, learned: context.learnedMRV,
-                sustained: context.sustainedWeeklySets
-            ).mav
-        }
-        return [
-            "Espalda": mav("Espalda"), "Pecho": mav("Pecho"),
-            "Core": mav("Core"), "Hombros": mav("Hombros"),
-            "Brazos": mav("Bíceps") + mav("Tríceps"),
-            "Piernas": mav("Cuádriceps") + mav("Glúteos") + mav("Isquios") + mav("Gemelos")
-        ]
+        MuscleCoverage.regions(MuscleCoverage.personalTargets(workouts: workouts, now: now))
     }
 
     // Estímulo de PIERNA (y core) que la carrera, el ciclismo y el senderismo

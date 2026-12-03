@@ -118,7 +118,9 @@ final class WatchMetricsStore: NSObject, ObservableObject {
         if let ack = payload.workoutContextAckID,
            ack == lastWorkoutPayload?["workoutContextID"] as? String {
             workoutAckTask?.cancel()
-            lastWatchSyncError = nil
+            // @Published emits even for nil -> nil. ACKs arrive on every
+            // reconciliation round trip; they must not invalidate the UI.
+            if lastWatchSyncError != nil { lastWatchSyncError = nil }
         }
         if let effort = payload.reviewEffort,
            let pain = payload.reviewPain,

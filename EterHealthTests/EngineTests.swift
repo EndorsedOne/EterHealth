@@ -5073,28 +5073,6 @@ final class EngineTests: XCTestCase {
                        "Fatigue must come from effectiveMuscleSets (recomputed from real exercises), not the stored muscleSets field — identical real exercises with different stale stored numbers must produce identical readiness.")
     }
 
-    func testStrengthCoverageIncludesWatchOnlyStrengthSessionsAsAnEstimate() {
-        let backSession = healthWorkout(activity: "Fuerza", kilometers: 0, minutes: 20, date: Date().addingTimeInterval(-18 * 3_600),
-                                        muscleGroups: ["Espalda": 0.4, "Bíceps": 0.3])
-        let coverage = StrengthProgressEngine.coverage([], profile: .angelDefault, healthWorkouts: [backSession])
-        let tiron = coverage.items.first { $0.name == "Tirón" }
-        XCTAssertGreaterThan(tiron?.completed ?? 0, 0, "A real Watch-only back session must move Tirón off zero, not read as if nothing happened.")
-    }
-
-    func testStrengthCoverageNeverDoubleCountsAHevyWorkoutMirroredIntoHealthKit() {
-        let start = Date(timeIntervalSince1970: 2_000_000)
-        let imported = ImportedWorkout(title: "Espalda", start: start, end: start.addingTimeInterval(45 * 60),
-                                       exercises: [ImportedExercise(name: "Lat Pulldown (Cable)", sets: 4, volume: 800, totalReps: 40, averageWeight: 20,
-                                                                     setDetails: (0..<4).map { _ in ImportedSet(weight: 20, reps: 10, type: "normal", rpe: nil) })],
-                                       muscleSets: ["Espalda": 4])
-        let mirrored = healthWorkout(activity: "Fuerza", kilometers: 0, minutes: 45, date: start,
-                                     muscleGroups: ["Espalda": 0.4, "Bíceps": 0.3])
-        let withoutHealthKit = StrengthProgressEngine.coverage([imported], profile: .angelDefault)
-        let withMirroredHealthKit = StrengthProgressEngine.coverage([imported], profile: .angelDefault, healthWorkouts: [mirrored])
-        XCTAssertEqual(withMirroredHealthKit.items.first { $0.name == "Tirón" }?.completed,
-                       withoutHealthKit.items.first { $0.name == "Tirón" }?.completed,
-                       "The HealthKit summary Hevy also writes must not be counted a second time on top of the real import.")
-    }
 
     func testProgressedCeilingFallsBackHonestlyWithoutHistory() {
         let result = TrainingPlanEngine.progressedCeiling(recent: nil, phaseCeiling: 90)

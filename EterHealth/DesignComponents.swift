@@ -256,6 +256,16 @@ extension View {
     }
 }
 
+enum MuscleCoverageAppearance {
+    static func color(for percentage: Int) -> Color {
+        switch MuscleCoverage.level(for: percentage) {
+        case .belowTarget: return .blue
+        case .atTarget: return EterTheme.positive
+        case .aboveTarget: return EterTheme.warning
+        }
+    }
+}
+
 struct MuscleRadar: View {
     let current: [String: Double]
     let previous: [String: Double]
@@ -271,10 +281,8 @@ struct MuscleRadar: View {
     /// MuscleVolumeSection usan exactamente el mismo MAV personal que el
     /// resumen post-entrenamiento; el fallback conserva previews antiguas.
     var targets: [String: Double] = [:]
-    // The window `current`/`previous` were actually summed over — the
-    // targets below are per-week, so a 10-day window (this view's one
-    // real caller) needs them scaled up ~1.43x, not compared directly
-    // against a weekly number.
+    // Current coverage uses seven days and the shared personal weekly targets.
+    // Retained for older previews with an explicitly different window.
     var periodDays: Double = 7
     private let axes = ["Espalda", "Pecho", "Core", "Hombros", "Brazos", "Piernas"]
 
@@ -356,13 +364,21 @@ struct MuscleRadar: View {
                 // atravesarlo un poco para que 138 % no parezca idéntico a
                 // 100 %; se limita a 115 % para no invadir textos ni la card.
                 drawSeries(context: &context, center: center, radius: radius, values: axes.map { min(1.15, (current[$0] ?? 0) / target($0)) }, color: .blue)
+                for index in axes.indices {
+                    let sets = current[axes[index], default: 0]
+                    let percentage = MuscleCoverage.percentage(sets: sets, target: target(axes[index]))
+                    let end = point(center: center, radius: radius * min(1.15, sets / target(axes[index])),
+                                    index: index, count: axes.count)
+                    context.fill(Path(ellipseIn: CGRect(x: end.x - 3, y: end.y - 3, width: 6, height: 6)),
+                                 with: .color(MuscleCoverageAppearance.color(for: percentage)))
+                }
             }
             ForEach(axes.indices, id: \.self) { index in
                 let position = point(center: center, radius: radius + 22, index: index, count: axes.count)
                 VStack(spacing: 0) {
                     Text(axes[index]).font(.caption2).foregroundStyle(.secondary)
-                    Text("Región \(Int(((current[axes[index]] ?? 0) / target(axes[index]) * 100).rounded()))%")
-                        .font(.caption2.bold()).foregroundStyle(.secondary.opacity(0.8))
+                    Text("Región \(MuscleCoverage.percentage(sets: current[axes[index], default: 0], target: target(axes[index])))%")
+                        .font(.caption2.bold()).foregroundStyle(MuscleCoverageAppearance.color(for: MuscleCoverage.percentage(sets: current[axes[index], default: 0], target: target(axes[index]))))
                     if (cardio[axes[index]] ?? 0) > 0 {
                         Text("Cardio \(Int((cardioRatio(axes[index]) * 100).rounded()))%")
                             .font(.caption2.bold()).foregroundStyle(.orange)
@@ -378,7 +394,7 @@ struct MuscleRadar: View {
     private var accessibilitySummary: String {
         axes.map { muscle in
             let currentSets = current[muscle] ?? 0
-            let percent = Int((currentSets / target(muscle) * 100).rounded())
+            let percent = MuscleCoverage.percentage(sets: currentSets, target: target(muscle))
             let cardioSets = cardio[muscle] ?? 0
             let cardioPercent = Int((cardioSets / Self.cardioReference(muscle, periodDays: periodDays) * 100).rounded())
             let cardioNote = cardioSets > 0 ? ", más carga de cardio \(cardioPercent)% de su referencia" : ""

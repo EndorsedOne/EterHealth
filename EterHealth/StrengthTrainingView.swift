@@ -837,65 +837,55 @@ struct StrengthTrainingView: View {
     }
 
     private var strengthCoverageCard: some View {
-        let coverage = StrengthProgressEngine.coverage(imports.workouts, profile: goals.profile, healthWorkouts: health.recentWorkouts)
-        let totalSets = coverage.items.reduce(0) { $0 + $1.completed }
-        let covered = coverage.items.filter { $0.completed >= $0.target.lowerBound }.count
+        let coverage = MuscleCoverage.snapshot(workouts: imports.workouts)
+        let names = coverage.targets.keys.sorted()
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Cobertura de fuerza").font(.headline)
-                    Text("Realizado frente a tu rango objetivo").font(.caption2).foregroundStyle(.secondary)
+                    Text("Cobertura muscular").font(.headline)
+                    Text("Series efectivas frente a tu objetivo personal").font(.caption2).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Text("Ciclo \(coverage.days)d").font(.caption).foregroundStyle(.secondary)
+                Text("Últimos 7 días").font(.caption).foregroundStyle(.secondary)
             }
-            // Cabecera de agregados (como en "Resumen semanal"): un vistazo antes
-            // del desglose por patrón. Ambos derivados de los propios items.
-            HStack(spacing: 10) {
-                strengthSummaryMetric("Series de trabajo", "\(totalSets)", "list.number")
-                strengthSummaryMetric("Patrones cubiertos", "\(covered)/\(coverage.items.count)", "checkmark.circle.fill")
-            }
-            ForEach(coverage.items) { item in
+            // Do not sum muscle contributions as a count of physical sets:
+            // one compound set can stimulate several muscles.
+            ForEach(names, id: \.self) { name in
+                let percent = coverage.percentage(for: name)
                 VStack(spacing: 5) {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 9) {
-                            Text(item.name).font(.caption)
+                            Text(name).font(.caption)
                             Spacer()
-                            strengthCoverageValue(item)
-                            strengthCoverageState(item)
+                            muscleCoverageValue(coverage, name: name)
                         }
                         VStack(alignment: .leading, spacing: 3) {
-                            HStack { Text(item.name).font(.caption); Spacer(); strengthCoverageState(item) }
-                            strengthCoverageValue(item)
+                            Text(name).font(.caption)
+                            muscleCoverageValue(coverage, name: name)
                         }
                     }
                     GeometryReader { proxy in
                         ZStack(alignment: .leading) {
                             Capsule().fill(Color.primary.opacity(0.09))
-                            let progress = min(1.25, Double(item.completed) / Double(max(1, item.target.upperBound)))
-                            Capsule().fill(coverageColor(item.state).opacity(0.78))
+                            let progress = min(1, Double(percent) / 100)
+                            Capsule().fill(MuscleCoverageAppearance.color(for: percent).opacity(0.78))
                                 .frame(width: min(proxy.size.width, proxy.size.width * progress))
                         }
                     }.frame(height: 7)
                 }
             }
             Divider()
-            Text(coverage.interpretation).font(.caption.bold()).lineSpacing(3)
-            Text(coverage.context + " Solo cuenta series de trabajo; el cardio se interpreta en Rendimiento y Plan. Una sesión registrada solo en el Watch (sin detalle de ejercicios) se estima por duración y músculos implicados, no contada con la misma precisión que una importación de Hevy.")
+            Text("100% = objetivo muscular personal de 7 días. Es el mismo cálculo del resumen y la matriz; no mide recuperación ni diagnostica sobrecarga.").font(.caption.bold()).lineSpacing(3)
+            Text("Solo sesiones con detalle de ejercicios. Las sesiones del Watch sin series conocidas siguen aportando carga al modelo, pero no se convierten en series inventadas. El cardio se muestra aparte.")
                 .font(.caption2).foregroundStyle(.secondary).lineSpacing(2)
         }.cardStyle()
     }
 
-    private func strengthCoverageValue(_ item: StrengthCoverageItem) -> some View {
-        Text("\(item.completed) / \(item.target.lowerBound)–\(item.target.upperBound) · \(item.percentage)%")
+    private func muscleCoverageValue(_ coverage: MuscleCoverage, name: String) -> some View {
+        Text("\(coverage.sets[name, default: 0].formatted(.number.precision(.fractionLength(0...1)))) / \(coverage.targets[name, default: 0].formatted(.number.precision(.fractionLength(0...1)))) · \(coverage.percentage(for: name))%")
             .font(.caption.monospacedDigit())
+            .foregroundStyle(MuscleCoverageAppearance.color(for: coverage.percentage(for: name)))
     }
-
-    private func strengthCoverageState(_ item: StrengthCoverageItem) -> some View {
-        Text(item.state).font(.caption2.bold()).foregroundStyle(coverageColor(item.state))
-    }
-
-    private func coverageColor(_ state: String) -> Color { coverageStateColor(state) }
 
     private func exerciseProgressCard(_ progress: ExerciseStrengthProgress, choices: [ExerciseStrengthProgress]) -> some View {
         VStack(alignment: .leading, spacing: 13) {
@@ -1319,7 +1309,7 @@ private struct LiveExercise: Identifiable {
     var tracksTime = false
 }
 
-private struct StrengthSessionMuscleRow: Identifiable {
+struct StrengthSessionMuscleRow: Identifiable {
     var id: String { muscle }
     let muscle: String
     let sessionShare: Int
@@ -1329,7 +1319,7 @@ private struct StrengthSessionMuscleRow: Identifiable {
     let targetSets: Double
 }
 
-private struct StrengthSessionSummary: Identifiable {
+struct StrengthSessionSummary: Identifiable {
     let id = UUID()
     let title: String
     let duration: TimeInterval
@@ -1340,21 +1330,15 @@ private struct StrengthSessionSummary: Identifiable {
     static func make(for workout: ImportedWorkout, allWorkouts: [ImportedWorkout], endedAt: Date) -> Self {
         let session = workout.effectiveMuscleSets.filter { $0.value > 0 }
         let totalStimulus = session.values.reduce(0, +)
-        let cycleStart = Calendar.current.date(byAdding: .day, value: -7, to: endedAt) ?? endedAt
-        let cycle = allWorkouts.filter { $0.start >= cycleStart && $0.start <= endedAt }
-        let landmarkContext = VolumeLandmarkLearning.context(workouts: allWorkouts, now: endedAt)
+        let coverage = MuscleCoverage.snapshot(workouts: allWorkouts, now: endedAt)
 
         let rows = session.map { muscle, sets -> StrengthSessionMuscleRow in
-            let accumulated = cycle.reduce(0.0) { $0 + ($1.effectiveMuscleSets[muscle] ?? 0) }
-            let target = MuscleVolumeLandmarkTable.landmarks(
-                for: muscle,
-                learned: landmarkContext.learnedMRV,
-                sustained: landmarkContext.sustainedWeeklySets
-            ).mav
+            let accumulated = coverage.sets[muscle, default: 0]
+            let target = coverage.targets[muscle, default: 0]
             return StrengthSessionMuscleRow(
                 muscle: muscle,
                 sessionShare: totalStimulus > 0 ? Int((sets / totalStimulus * 100).rounded()) : 0,
-                cycleProgress: target > 0 ? Int((accumulated / target * 100).rounded()) : 0,
+                cycleProgress: coverage.percentage(for: muscle),
                 sessionSets: sets,
                 cycleSets: accumulated,
                 targetSets: target
@@ -1421,7 +1405,7 @@ private struct StrengthSessionSummaryView: View {
                         }
                     }.cardStyle()
 
-                    Text("Sesión indica cómo se repartió el estímulo efectivo de hoy. 7 días compara cada músculo con su objetivo semanal personal; al superarlo se muestra sólo el exceso (+x%), no un confuso 157% de ciclo. El tonelaje excluye ejercicios de peso corporal.")
+                    Text("Sesión indica cómo se repartió el estímulo efectivo de hoy. 7 días compara las series efectivas de cada músculo con su objetivo personal: 100% significa objetivo alcanzado; 135% significa 35% por encima, no un diagnóstico de sobrecarga. Se cuentan sesiones con detalle de ejercicios. El tonelaje excluye ejercicios de peso corporal.")
                         .font(.caption).foregroundStyle(.secondary).lineSpacing(3)
 
                     Button("Cerrar resumen", action: onDone).buttonStyle(EterPrimaryButtonStyle())
@@ -1448,13 +1432,11 @@ private struct StrengthSessionSummaryView: View {
     }
 
     private func cycleColor(_ percent: Int) -> Color {
-        if percent > 125 { return EterTheme.danger }
-        if percent >= 75 { return EterTheme.positive }
-        return .orange
+        MuscleCoverageAppearance.color(for: percent)
     }
 
     private func weeklyTargetLabel(_ percent: Int) -> String {
-        percent > 100 ? "+\(percent - 100)%" : "\(percent)%"
+        "\(percent)%"
     }
 }
 

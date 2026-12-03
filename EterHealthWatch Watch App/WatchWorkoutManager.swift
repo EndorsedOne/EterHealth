@@ -91,6 +91,11 @@ private struct WatchActivePayload: Sendable {
         issuedAt = watchDouble(message["contextIssuedAt"]).map(Date.init(timeIntervalSince1970:))
         contextID = message["workoutContextID"] as? String
     }
+
+    nonisolated func isDuplicate(of appliedID: String?) -> Bool {
+        guard let contextID else { return false }
+        return contextID == appliedID
+    }
 }
 
 struct WatchWorkoutSummary: Sendable {
@@ -151,6 +156,7 @@ final class WatchWorkoutManager: NSObject, ObservableObject {
     private var workoutDate: Date?
     private var handledCommandIDs: Set<String> = []
     private var lastAppliedWorkoutContextAt: Date?
+    private var lastAppliedWorkoutContextID: String?
     private var heartRateSum = 0.0
     private var heartRateSamples = 0
     private var peakHeartRate = 0.0
@@ -211,6 +217,7 @@ final class WatchWorkoutManager: NSObject, ObservableObject {
         restEndsAt = nil
         restStartedAt = nil
         lastAppliedWorkoutContextAt = nil
+        lastAppliedWorkoutContextID = nil
         heartRateSum = 0
         heartRateSamples = 0
         peakHeartRate = 0
@@ -516,6 +523,13 @@ extension WatchWorkoutManager: WCSessionDelegate {
         if let issuedAt = payload.issuedAt,
            let lastAppliedWorkoutContextAt,
            issuedAt < lastAppliedWorkoutContextAt { return }
+        // The same context arrives via push, reliable delivery and the 1 Hz
+        // metrics reply. Re-ACK it (a previous ACK may have been lost), but
+        // never reassign every @Published field for an already applied ID.
+        if payload.isDuplicate(of: lastAppliedWorkoutContextID) {
+            acknowledgeWorkoutContext(payload.contextID)
+            return
+        }
         if let issuedAt = payload.issuedAt { lastAppliedWorkoutContextAt = issuedAt }
         routineName = payload.routine ?? routineName
         completedSets = payload.completedSets ?? completedSets
@@ -533,6 +547,7 @@ extension WatchWorkoutManager: WCSessionDelegate {
         workoutID = payload.workoutID ?? workoutID
         workoutDate = payload.workoutDate ?? workoutDate
         totalVolume = payload.totalVolume ?? totalVolume
+        lastAppliedWorkoutContextID = payload.contextID
         // El ACK significa "aplicado", no sólo "recibido". Antes un contexto
         // antiguo podía confirmarse y hacer que el iPhone dejara de reenviar el
         // descanso vigente aunque el Watch lo hubiese descartado.

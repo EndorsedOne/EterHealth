@@ -47,32 +47,6 @@ struct StrengthPatternLoad: Identifiable {
     let share: Double
 }
 
-struct StrengthCoverageItem: Identifiable {
-    var id: String { name }
-    let name: String
-    let completed: Int
-    let target: ClosedRange<Int>
-
-    var percentage: Int {
-        if target.contains(completed) { return 100 }
-        if completed < target.lowerBound { return Int((Double(completed) / Double(max(1, target.lowerBound)) * 100).rounded()) }
-        return Int((Double(completed) / Double(max(1, target.upperBound)) * 100).rounded())
-    }
-
-    var state: String {
-        if completed < target.lowerBound { return "Pendiente" }
-        if completed <= target.upperBound { return "Adecuado" }
-        if completed <= Int(Double(target.upperBound) * 1.25) { return "Alto" }
-        return "Excesivo"
-    }
-}
-
-struct StrengthCoverageSummary {
-    let days: Int
-    let items: [StrengthCoverageItem]
-    let interpretation: String
-    let context: String
-}
 
 struct StrengthProgressSummary {
     let exercises: [ExerciseStrengthProgress]
@@ -126,88 +100,6 @@ enum StrengthProgressEngine {
         )
     }
 
-    @MainActor
-    static func coverage(_ workouts: [ImportedWorkout], profile: AthletePlanProfile, healthWorkouts: [HealthWorkout] = [],
-                         days: Int = 10, now: Date = Date()) -> StrengthCoverageSummary {
-        let cutoff = Calendar.current.date(byAdding: .day, value: -days, to: now) ?? now
-        let recent = workouts.filter { $0.start >= cutoff && $0.start <= now }
-        let names = ["Empuje", "Tirón", "Sentadilla", "Bisagra", "Core"]
-        var totals = Dictionary(uniqueKeysWithValues: names.map { ($0, 0.0) })
-        for exercise in recent.flatMap(\.exercises) {
-            let sets = exercise.setDetails.map(effectiveSetCount) ?? Double(workingSets(exercise).count)
-            guard sets > 0 else { continue }
-            for pattern in patterns(for: exercise.name) { totals[pattern, default: 0] += sets }
-        }
-        // A Watch-only strength session (no Hevy import behind it) has no
-        // per-exercise breakdown — only HealthStore's generic per-muscle
-        // involvement (see HealthStore.muscles). Converted to a rough
-        // sets-equivalent (~1 set per 5 min, the same heuristic
-        // ContentView.combinedMuscleDistribution already uses for the
-        // muscle radar) and folded in by pattern, so a real session logged
-        // only on the Watch stops reading as if it never happened — while
-        // staying visibly an estimate, never as precise as a real import.
-        for workout in healthWorkouts
-        where workout.date >= cutoff && workout.date <= now &&
-              (workout.activity == "Fuerza" || workout.activity == "Fuerza funcional") &&
-              !workout.source.localizedCaseInsensitiveContains("hevy") {
-            let mirrored = recent.contains { imported in
-                abs(imported.start.timeIntervalSince(workout.date)) <= 3 * 60 &&
-                abs(imported.end.timeIntervalSince(imported.start) - workout.durationMinutes * 60) <= 8 * 60
-            }
-            guard !mirrored else { continue }
-            let equivalentSets = max(1, workout.durationMinutes / 5)
-            for (muscle, involvement) in workout.muscleGroups {
-                guard let pattern = pattern(forMuscle: muscle) else { continue }
-                totals[pattern, default: 0] += equivalentSets * involvement
-            }
-        }
-
-        let focus = TrainingPlanEngine.goalFocus(for: profile, on: now)
-        let strengthMultiplier: Double
-        if focus.strength >= 0.42 { strengthMultiplier = 1.20 }
-        else if focus.running >= 0.62 { strengthMultiplier = 0.78 }
-        else { strengthMultiplier = 1.0 }
-        let gymMultiplier = profile.gymAvailable ? 1.0 : 0.82
-        let multiplier = strengthMultiplier * gymMultiplier
-        let benchActive = profile.goals.contains { $0.isActive && $0.kind == .benchPress }
-        let squatActive = profile.goals.contains { $0.isActive && $0.kind == .squat }
-        let hyroxActive = profile.goals.contains { $0.isActive && $0.kind == .hyrox }
-        // Previously 8-12/6-10/4-7 over 10 days (≈4-8.4 sets/week) — well
-        // below the ~10-20 sets per muscle group per week resistance-
-        // training research typically cites for hypertrophy/maintenance
-        // (Schoenfeld et al.), which meant one real, ordinary dedicated
-        // session could push a pattern straight to "Excesivo" with nothing
-        // unusual having happened.
-        let bases: [String: ClosedRange<Int>] = [
-            "Empuje": 12...20, "Tirón": 12...20, "Sentadilla": 10...16, "Bisagra": 10...16, "Core": 6...10
-        ]
-        let items = names.map { name -> StrengthCoverageItem in
-            let base = bases[name] ?? 4...8
-            var low = max(2, Int((Double(base.lowerBound) * multiplier).rounded()))
-            var high = max(low + 2, Int((Double(base.upperBound) * multiplier).rounded()))
-            if name == "Empuje", benchActive { low += 1; high += 2 }
-            if name == "Sentadilla", squatActive { low += 1; high += 2 }
-            if hyroxActive && ["Sentadilla", "Bisagra", "Core"].contains(name) { high += 1 }
-            return StrengthCoverageItem(name: name, completed: Int(totals[name, default: 0].rounded()), target: low...high)
-        }
-
-        let missing = items.filter { $0.completed < $0.target.lowerBound }
-            .sorted { ($0.target.lowerBound - $0.completed) > ($1.target.lowerBound - $1.completed) }
-        let excessive = items.filter { $0.state == "Excesivo" }
-        let interpretation: String
-        if let first = excessive.first {
-            interpretation = "\(first.name) ya supera claramente el rango. No añadas más volumen de ese patrón hasta recuperar."
-        } else if missing.isEmpty {
-            interpretation = "Cobertura completa. No necesitas añadir fuerza solo para cumplir volumen; decide la próxima sesión por recuperación y objetivos."
-        } else {
-            let priorities = missing.prefix(2).map(\.name).joined(separator: " y ")
-            interpretation = "Prioridad de fuerza: \(priorities), siempre que la recuperación de esas zonas lo permita."
-        }
-        let context = focus.running >= 0.62
-            ? "Rangos de mantenimiento adaptados a un bloque con prioridad de running."
-            : focus.strength >= 0.42 ? "Rangos elevados por el peso actual de tus objetivos de fuerza." : "Rangos equilibrados para un objetivo híbrido."
-        return StrengthCoverageSummary(days: days, items: items, interpretation: interpretation, context: context)
-    }
 
     private static func progress(for name: String, workouts: [ImportedWorkout], now: Date) -> ExerciseStrengthProgress? {
         let calendar = Calendar.current

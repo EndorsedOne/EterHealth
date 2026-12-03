@@ -709,17 +709,11 @@ struct ContentView: View {
 
     private func todayStrengthImpact(_ workout: ImportedWorkout) -> some View {
         let stimulus = workout.effectiveMuscleSets.filter { $0.value > 0.05 }
-        let cycleStart = Calendar.current.date(byAdding: .day, value: -7, to: workout.end) ?? workout.end
-        let cycle = imports.workouts.filter { $0.start >= cycleStart && $0.start <= workout.end }
-        let landmarkContext = VolumeLandmarkLearning.context(workouts: imports.workouts, now: workout.end)
+        // Hoy is a current coverage ledger, not the snapshot at session end.
+        // Later sessions today must also agree with the Training tab.
+        let coverage = MuscleCoverage.snapshot(workouts: imports.workouts)
         let progress = stimulus.keys.map { muscle -> (muscle: String, percent: Int) in
-            let accumulated = cycle.reduce(0.0) { $0 + ($1.effectiveMuscleSets[muscle] ?? 0) }
-            let target = MuscleVolumeLandmarkTable.landmarks(
-                for: muscle,
-                learned: landmarkContext.learnedMRV,
-                sustained: landmarkContext.sustainedWeeklySets
-            ).mav
-            return (muscle, target > 0 ? Int((accumulated / target * 100).rounded()) : 0)
+            return (muscle, coverage.percentage(for: muscle))
         }.sorted { lhs, rhs in
             stimulus[lhs.muscle, default: 0] > stimulus[rhs.muscle, default: 0]
         }
@@ -746,13 +740,11 @@ struct ContentView: View {
     }
 
     private func todayCycleColor(_ percent: Int) -> Color {
-        if percent > 125 { return EterTheme.danger }
-        if percent >= 75 { return EterTheme.positive }
-        return .orange
+        MuscleCoverageAppearance.color(for: percent)
     }
 
     private func weeklyTargetLabel(_ percent: Int) -> String {
-        percent > 100 ? "Objetivo +\(percent - 100)%" : "Objetivo \(percent)%"
+        "7 días · \(percent)% del objetivo"
     }
 
     private var updateControl: some View {

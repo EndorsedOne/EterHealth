@@ -1,4 +1,6 @@
 import XCTest
+import WatchConnectivity
+import Combine
 @testable import EterHealth
 
 /// Fija el contrato del payload `workoutContext` (iPhone → reloj). El reloj se
@@ -6,6 +8,38 @@ import XCTest
 /// detalle no debe volver a viajar por WCSession. Este test evita que un
 /// cambio futuro reintroduzca campos sin consumidor en el reloj.
 final class WatchMetricsStoreTests: XCTestCase {
+    @MainActor
+    func testRepeatedAcknowledgementsDoNotPublishUIChanges() async {
+        let store = WatchMetricsStore()
+        store.updateWorkoutContext(routine: "Test", workoutID: "test|123",
+            workoutDate: Date(timeIntervalSince1970: 123), completedSets: 1,
+            totalVolume: 100, restEndsAt: Date().addingTimeInterval(120))
+        let contextID: String? = await withCheckedContinuation { continuation in
+            store.session(WCSession.default, didReceiveMessage: [:], replyHandler: { reply in
+                continuation.resume(returning: reply["workoutContextID"] as? String)
+            })
+        }
+        guard let contextID else { return XCTFail("Expected an active workout context") }
+        // The first ACK may legitimately clear a delivery error. Later ones
+        // must not emit nil -> nil notifications or repaint ContentView.
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            store.session(WCSession.default, didReceiveMessage: ["workoutContextAckID": contextID], replyHandler: { _ in
+                continuation.resume()
+            })
+        }
+        var changes = 0
+        let observation = store.objectWillChange.sink { changes += 1 }
+        for _ in 0..<3 {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                store.session(WCSession.default, didReceiveMessage: ["workoutContextAckID": contextID], replyHandler: { _ in
+                    continuation.resume()
+                })
+            }
+        }
+        XCTAssertEqual(changes, 0)
+        observation.cancel()
+    }
+
     func testMetricsReplyCarriesRestAndTerminalAlwaysWins() {
         let active = payload()
         let rest = WatchMetricsStore.authoritativeWorkoutReply(terminal: nil, active: active)
