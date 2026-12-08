@@ -5,7 +5,7 @@ import Foundation
 // "¿esta sobrecarga es de fuerza o de fondo?". Dos canales con sus propias
 // constantes de tiempo, y el número combinado de siempre pasa a ser una
 // LECTURA derivada de los dos, no una tercera fuente que pueda divergir.
-struct DualLoad: Equatable {
+nonisolated struct DualLoad: Equatable {
     var aerobic: Double
     var strength: Double
     static let none = DualLoad(aerobic: 0, strength: 0)
@@ -285,14 +285,14 @@ extension PerformanceEngine {
     // mismo isStrengthWorkout, mismas unidades) y ahora la consume desde
     // aquí: dos copias de "qué cuenta como fuerza" era precisamente lo que
     // el brief prohíbe.
-    @MainActor static func dailyDualHistory(health: HealthStore, imports: ImportStore,
+    static func dailyDualHistory(health: HealthCalculationSnapshot, imports: ImportCalculationSnapshot,
                                             days: Int = 84, now: Date = Date()) -> [DailyDualTraining] {
         let calendar = Calendar.current
         let start = calendar.date(byAdding: .day, value: -days, to: now) ?? now
         var sessions: [Date: Int] = [:]
         var aerobic: [Date: Double] = [:]
         var strength: [Date: Double] = [:]
-        let reviews = WorkoutReviewStore.shared.reviews
+        let reviews = imports.reviews
 
         // Hevy es fuerza por definición: son series, no minutos.
         for workout in imports.workouts where workout.start >= start && workout.start <= now {
@@ -356,7 +356,7 @@ extension PerformanceEngine {
         return 1.20
     }
 
-    @MainActor static func dualSummary(history: [DailyDualTraining]) -> DualLoadSummary {
+    static func dualSummary(history: [DailyDualTraining]) -> DualLoadSummary {
         let aerobicLoads = history.map(\.aerobic)
         let strengthLoads = history.map(\.strength)
         let habitualAerobic = ewmaWeeklyEquivalent(loads: aerobicLoads, timeConstant: 28)

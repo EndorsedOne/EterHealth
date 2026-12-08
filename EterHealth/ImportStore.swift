@@ -204,13 +204,7 @@ final class ImportStore: ObservableObject {
     /// HealthKit with heart rate/calories. Treat both records as one session.
     func isHealthKitMirror(_ workout: HealthWorkout, startTolerance: TimeInterval = 3 * 60,
                            durationTolerance: TimeInterval = 8 * 60) -> Bool {
-        guard workout.activity == "Fuerza" || workout.activity == "Fuerza funcional" else { return false }
-        return workouts.contains { imported in
-            let importedDuration = imported.end.timeIntervalSince(imported.start)
-            let healthDuration = workout.durationMinutes * 60
-            return abs(imported.start.timeIntervalSince(workout.date)) <= startTolerance &&
-                   abs(importedDuration - healthDuration) <= durationTolerance
-        }
+        calculationSnapshot.isHealthKitMirror(workout, startTolerance: startTolerance, durationTolerance: durationTolerance)
     }
 
     func restore(workouts restoredWorkouts: [ImportedWorkout], labs restoredLabs: [LabResult]) {

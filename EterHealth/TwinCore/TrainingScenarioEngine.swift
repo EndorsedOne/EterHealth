@@ -52,8 +52,7 @@ struct TrainingScenario: Identifiable {
     let summary: String
 }
 
-@MainActor
-enum TrainingScenarioEngine {
+nonisolated enum TrainingScenarioEngine {
     // Real training-load history — the same >=8-day/real-habitual-load
     // gate PerformanceEngine.loadGuidance already applies — before
     // simulating a block on top of it means anything.
@@ -66,7 +65,7 @@ enum TrainingScenarioEngine {
     // ProgressionPace.weeklyGrowthRate is the SAME number
     // TrainingPlanEngine.progressedCeiling now actually ramps the real
     // week's long-run/long-session ceilings by.
-    static func simulate(health: HealthStore, imports: ImportStore, currentPace: ProgressionPace, weeks: Int = 8, now: Date = Date()) -> [TrainingScenario] {
+    static func simulate(health: HealthCalculationSnapshot, imports: ImportCalculationSnapshot, currentPace: ProgressionPace, weeks: Int = 8, now: Date = Date()) -> [TrainingScenario] {
         let baseline = PerformanceEngine.summarize(health: health, imports: imports, now: now)
         guard baseline.observedLoadDays >= minimumObservedDays, baseline.habitualLoad > 0 else { return [] }
         return [

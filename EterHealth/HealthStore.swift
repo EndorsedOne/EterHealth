@@ -1515,18 +1515,7 @@ final class HealthStore: ObservableObject {
     /// persistido de la máquina — objetivos reales incluidos. Era la vía por
     /// la que el estado del contenedor se colaba en el motor.
     func currentHeartRateZoneBoundaries(profile: AthletePlanProfile) -> HeartRateZoneBoundaries? {
-        if let manual = profile.manualHeartRateZones { return manual }
-        let configuredMaximum = profile.maximumHeartRate.map(Double.init)
-        let ageBasedMaximum = profile.birthDate.map { birthDate -> Double in
-            let age = Calendar.current.dateComponents([.year], from: birthDate, to: Date()).year ?? 40
-            return 208.0 - 0.7 * Double(age)
-        }
-        guard let effectiveMax = configuredMaximum ?? ageBasedMaximum else { return nil }
-        let recentResting = restingHeartRateHistory.suffix(14).map(\.value)
-        let restingHR = recentResting.isEmpty ? Double(snapshot.restingHeartRate) : recentResting.reduce(0, +) / Double(recentResting.count)
-        let reserve = max(1, effectiveMax - restingHR)
-        func bound(_ fraction: Double) -> Int { Int((restingHR + reserve * fraction).rounded()) }
-        return HeartRateZoneBoundaries(z1z2: bound(0.60), z2z3: bound(0.70), z3z4: bound(0.80), z4z5: bound(0.90))
+        calculationSnapshot.currentHeartRateZoneBoundaries(profile: profile)
     }
 
     private func loadHeartRateZones(workouts: [HealthWorkout], days: Int,

@@ -248,6 +248,7 @@ struct StrengthTrainingView: View {
     let performance: PerformanceSummary
     var anchorLifts: [AnchorLiftTrend] = []
     var mesocycleReview: MesocycleReview? = nil
+    var forecasts: [TrainingPlanEngine.DayForecast] = []
 
     private var context: TwinContext {
         TwinContext(profile: goals.profile, events: LifestyleFactorStore.shared.events,
@@ -259,9 +260,6 @@ struct StrengthTrainingView: View {
     }
 
     var body: some View {
-        let forecasts = TrainingPlanEngine.weekAhead(
-            health: health, imports: imports, checkIn: checkIns.entry(), context: context, days: 14
-        )
         let strengthForecasts = Array(forecasts.filter { $0.kind == .strength }.prefix(3))
         // La próxima sesión entrenable de CUALQUIER disciplina (no solo fuerza):
         // en un día de carrera, la pestaña muestra el rodaje real con su detalle en

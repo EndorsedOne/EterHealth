@@ -271,8 +271,7 @@ struct GoalTrainingFocus {
     let leadingGoal: String
 }
 
-@MainActor
-enum TrainingPlanEngine {
+nonisolated enum TrainingPlanEngine {
     nonisolated static func isInsideCoverageWindow(_ sessionDate: Date, at date: Date,
                                                    calendar: Calendar = .current) -> Bool {
         let start = calendar.date(byAdding: .day, value: -7, to: date) ?? date
@@ -514,7 +513,7 @@ enum TrainingPlanEngine {
     // (rather than left as a local) so weekAhead() below can seed its own
     // forward simulation from the exact same real number status() itself
     // uses today, instead of a second, silently-diverging computation.
-    static func daysSinceStrength(health: HealthStore, imports: ImportStore, now: Date) -> Double {
+    static func daysSinceStrength(health: HealthCalculationSnapshot, imports: ImportCalculationSnapshot, now: Date) -> Double {
         let importedStrengthDates = imports.workouts.filter { $0.end <= now }.map(\.end)
         let healthStrengthDates = health.recentWorkouts.filter {
             $0.date <= now && isStrengthWorkout($0) &&
@@ -532,7 +531,7 @@ enum TrainingPlanEngine {
     // balancedDecision's own trackedLiftDaysSince parameter. nil when no
     // such goal is active, so this never invents urgency for a lift
     // nobody is tracking.
-    static func trackedLiftDaysSince(imports: ImportStore, profile: AthletePlanProfile, now: Date) -> Double? {
+    static func trackedLiftDaysSince(imports: ImportCalculationSnapshot, profile: AthletePlanProfile, now: Date) -> Double? {
         let goals = profile.goals.filter(\.isActive)
         var values: [Double] = []
         if goals.contains(where: { $0.kind == .benchPress }) {
@@ -549,7 +548,7 @@ enum TrainingPlanEngine {
         return values.max()
     }
 
-    static func daysSince(_ activity: String, health: HealthStore, imports: ImportStore, now: Date) -> Double {
+    static func daysSince(_ activity: String, health: HealthCalculationSnapshot, imports: ImportCalculationSnapshot, now: Date) -> Double {
         let dates = health.recentWorkouts.filter {
             $0.date <= now && $0.activity == activity &&
             !$0.source.localizedCaseInsensitiveContains("hevy") && !imports.isHealthKitMirror($0)
@@ -561,7 +560,7 @@ enum TrainingPlanEngine {
     // days) matching `predicate` — the same window/completion rule status()
     // already applied inline for long-run/quality-run spacing.
     static func hoursSinceLastCompleted(matching predicate: (HealthWorkout) -> Bool,
-                                        health: HealthStore, imports: ImportStore, now: Date) -> Double? {
+                                        health: HealthCalculationSnapshot, imports: ImportCalculationSnapshot, now: Date) -> Double? {
         let calendar = Calendar.current
         let tenDaysAgo = calendar.date(byAdding: .day, value: -10, to: now) ?? now
         let recentHealth = health.recentWorkouts.filter {
@@ -574,7 +573,7 @@ enum TrainingPlanEngine {
 
     // Sum of real minutes logged for `activity` in the last `windowDays` —
     // the actual dose, not how many sessions happened to occur.
-    static func weeklyMinutes(_ activity: String, health: HealthStore, imports: ImportStore, now: Date, windowDays: Double = 7) -> Double {
+    static func weeklyMinutes(_ activity: String, health: HealthCalculationSnapshot, imports: ImportCalculationSnapshot, now: Date, windowDays: Double = 7) -> Double {
         let cutoff = now.addingTimeInterval(-windowDays * 86_400)
         return health.recentWorkouts.filter {
             $0.date >= cutoff && $0.date <= now && $0.activity == activity &&
@@ -586,7 +585,7 @@ enum TrainingPlanEngine {
     // mean of the last 3 completed 7-day windows, same "three prior weeks"
     // pattern RunningPerformanceEngine.coverage already uses for its own
     // running-km baseline. nil when there's no real week to anchor on yet.
-    static func recentWeeklyMinutesBaseline(_ activity: String, health: HealthStore, imports: ImportStore, now: Date) -> Double? {
+    static func recentWeeklyMinutesBaseline(_ activity: String, health: HealthCalculationSnapshot, imports: ImportCalculationSnapshot, now: Date) -> Double? {
         let calendar = Calendar.current
         let priors = (1...3).compactMap { index -> Double? in
             guard let end = calendar.date(byAdding: .day, value: -7 * index, to: now),
@@ -695,7 +694,7 @@ enum TrainingPlanEngine {
     // actually needs it, personally capped by this person's own recent
     // weekly volume, and — for disciplines where a single long session
     // matters (swim/bike) — a personalized long-session ceiling too.
-    private static func disciplineDose(activity: String, health: HealthStore, imports: ImportStore, now: Date,
+    private static func disciplineDose(activity: String, health: HealthCalculationSnapshot, imports: ImportCalculationSnapshot, now: Date,
                                        phase: TrainingPhase, demand: Double,
                                        base: Double, build: Double, taper: Double, transition: Double, race: Double,
                                        longSessionPhaseCeiling: Double, weeklyGrowthCap: Double) -> DisciplineDose {
@@ -727,7 +726,7 @@ enum TrainingPlanEngine {
     // TwinPhysiology + TwinReadout + a separate MuscleTrainingContext
     // (never merging volume/history into TwinPhysiology) is future work,
     // not done here to avoid losing that fidelity mid-PR.
-    static func status(health: HealthStore, imports: ImportStore, readiness: Int, muscles: [MuscleReadiness], checkIn: DailyCheckIn?,
+    static func status(health: HealthCalculationSnapshot, imports: ImportCalculationSnapshot, readiness: Int, muscles: [MuscleReadiness], checkIn: DailyCheckIn?,
                        context: TwinContext,
                        physiologicalAlert: PhysiologicalAlert? = nil,
                        // PR15: el impacto del viaje ya calculado, nunca el
@@ -1536,7 +1535,7 @@ enum TrainingPlanEngine {
     // above — every value here used to come from a singleton instance
     // read somewhere inside this function's own call chain (directly, or
     // via the TwinEngine.assess/status calls it makes internally).
-    static func weekAhead(health: HealthStore, imports: ImportStore, checkIn: DailyCheckIn?,
+    static func weekAhead(health: HealthCalculationSnapshot, imports: ImportCalculationSnapshot, checkIn: DailyCheckIn?,
                           context: TwinContext,
                           now: Date = Date(), days: Int = 7, override: DecisionOverride? = nil) -> [DayForecast] {
         let profile = context.profile, reviews = context.reviews
@@ -1847,6 +1846,7 @@ enum TrainingPlanEngine {
         applyDoseProgress(todayKind, phase: todayBlock.phase)
 
         for offset in 1..<days {
+            if Task.isCancelled { return [] }
             guard let date = calendar.date(byAdding: .day, value: offset, to: today) else { break }
             coverageDate = date
             refreshCoverage(at: date)
@@ -2344,7 +2344,7 @@ enum TrainingPlanEngine {
     static let modalityDominanceShare = 0.65
     static let minimumWeeklyAerobicMinutes = 60.0
 
-    @MainActor static func dominantAerobicModality(health: HealthStore, imports: ImportStore,
+    static func dominantAerobicModality(health: HealthCalculationSnapshot, imports: ImportCalculationSnapshot,
                                                    now: Date = Date(), days: Int = 7) -> AerobicModality {
         let start = Calendar.current.date(byAdding: .day, value: -days, to: now) ?? now
         var running = 0.0, cycling = 0.0, other = 0.0
@@ -2538,7 +2538,7 @@ enum TrainingPlanEngine {
     /// lectura de hoy. Devuelve StrengthPattern y no un string: el peso
     /// muerto comparte el bucket de pierna con la sentadilla porque son los
     /// tres patrones que existen, no cuatro.
-    static func urgentLiftPattern(imports: ImportStore, profile: AthletePlanProfile, now: Date) -> StrengthPattern? {
+    static func urgentLiftPattern(imports: ImportCalculationSnapshot, profile: AthletePlanProfile, now: Date) -> StrengthPattern? {
         let goals = profile.goals.filter(\.isActive)
         var candidates: [(pattern: StrengthPattern, daysSince: Double)] = []
         if goals.contains(where: { $0.kind == .benchPress }) {

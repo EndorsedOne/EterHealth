@@ -55,8 +55,7 @@ struct MuscleReadiness: Identifiable {
     let recentSets: Int
 }
 
-@MainActor
-enum TwinEngine {
+nonisolated enum TwinEngine {
     // TwinCore: every value below that used to be read from a singleton
     // instance inside this function (LifestyleFactorStore, WorkoutReviewStore,
     // InjuryStore, TwinStateStore's calibration/personalAnchor, GoalStore's
@@ -64,7 +63,7 @@ enum TwinEngine {
     // TwinCore) reads the real store and passes the value in. No default
     // on it: a call site that forgets to build one should fail to compile,
     // not silently fall back to a store this function can no longer see.
-    static func assess(health: HealthStore, imports: ImportStore, checkIn: DailyCheckIn? = nil,
+    static func assess(health: HealthCalculationSnapshot, imports: ImportCalculationSnapshot, checkIn: DailyCheckIn? = nil,
                        context: TwinContext, now: Date = Date()) -> TwinAssessment {
         let events = context.events, reviews = context.reviews, activeInjuries = context.activeInjuries
         let calibration = context.calibration, anchor = context.personalAnchor
@@ -536,7 +535,7 @@ enum TwinEngine {
     // registradas —incluidas las de HOY, así que "ya he entrenado" se tiene en
     // cuenta— sin añadir entrenamiento nuevo (proyección de descanso). checkIn a
     // nil a propósito: las agujetas de hoy no se proyectan como agujetas de mañana.
-    static func projectedMuscles(imports: ImportStore, health: HealthStore, hoursAhead: Double, now: Date = Date()) -> [MuscleReadiness] {
+    static func projectedMuscles(imports: ImportCalculationSnapshot, health: HealthCalculationSnapshot, hoursAhead: Double, now: Date = Date()) -> [MuscleReadiness] {
         let personal = PersonalBaselineEngine.profile(health: health, imports: imports, now: now)
         return calculateMuscles(imports.workouts, healthWorkouts: health.recentWorkouts,
                                 learnedRecovery: personal.muscleRecoveryHours, checkIn: nil,

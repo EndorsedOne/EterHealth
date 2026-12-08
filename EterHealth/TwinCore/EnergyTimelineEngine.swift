@@ -7,7 +7,7 @@ import Foundation
 /// comentario de PR15 dentro de energyModel documenta haber sufrido ya con la
 /// penalización de viaje). El widget la serializa en el snapshot; la app la
 /// calcula en vivo. Ambos comparten esta fuente.
-enum EnergyTimelineEngine {
+nonisolated enum EnergyTimelineEngine {
     struct Result {
         let energy: Int
         let curve: [Double]
@@ -65,8 +65,7 @@ enum EnergyTimelineEngine {
     /// input en una sola pasada. El widget usa las piezas por separado desde
     /// WidgetSnapshotStore (necesita también confianza y carga), así que las
     /// funciones de abajo quedan accesibles individualmente.
-    @MainActor
-    static func build(assessment: TwinAssessment, health: HealthStore, imports: ImportStore,
+    static func build(assessment: TwinAssessment, health: HealthCalculationSnapshot, imports: ImportCalculationSnapshot,
                       checkIn: DailyCheckIn?, lifestyle: [LifestyleEvent], travel: TravelEpisode? = nil,
                       basalMetabolicRateKcal: Double? = nil,
                       now: Date = Date()) -> Result {
@@ -333,9 +332,8 @@ enum EnergyTimelineEngine {
         return min(hours, 10) * 0.90 + max(0, hours - 10) * 1.60
     }
 
-    @MainActor
     static func energyModel(
-        assessment: TwinAssessment, health: HealthStore, baseline: PersonalBaselineProfile,
+        assessment: TwinAssessment, health: HealthCalculationSnapshot, baseline: PersonalBaselineProfile,
         checkIn: DailyCheckIn?, lifestyle: [LifestyleEvent], now: Date,
         currentHour: Double, sleepStartHour: Double?, sleepEndHour: Double?,
         events: [EterWidgetEnergyEvent]
@@ -620,8 +618,7 @@ enum EnergyTimelineEngine {
         }
     }
 
-    @MainActor
-    static func energyEvents(health: HealthStore, imports: ImportStore, now: Date) -> [EterWidgetEnergyEvent] {
+    static func energyEvents(health: HealthCalculationSnapshot, imports: ImportCalculationSnapshot, now: Date) -> [EterWidgetEnergyEvent] {
         let calendar = Calendar.current
         var result = health.recentWorkouts.filter {
             calendar.isDate($0.date, inSameDayAs: now) && $0.date <= now

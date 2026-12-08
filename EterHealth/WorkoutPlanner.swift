@@ -39,14 +39,13 @@ struct ProposedExercise: Identifiable {
     let cue: String
 }
 
-@MainActor
-enum WorkoutPlanner {
+nonisolated enum WorkoutPlanner {
     // PR2: propose/rawProposal receive TwinContext (profile + injuries
     // included) from the caller instead of reading GoalStore.shared/
     // InjuryStore.shared internally — WorkoutPlanner itself lives outside
     // TwinCore, but this is the same required-injection reasoning PR1
     // already applied inside it.
-    static func propose(health: HealthStore, imports: ImportStore, checkIn: DailyCheckIn? = nil, context: TwinContext, now: Date = Date()) -> ProposedWorkout {
+    static func propose(health: HealthCalculationSnapshot, imports: ImportCalculationSnapshot, checkIn: DailyCheckIn? = nil, context: TwinContext, now: Date = Date()) -> ProposedWorkout {
         let proposal = rawProposal(health: health, imports: imports, checkIn: checkIn, context: context, now: now)
         return InjurySafetyEngine.sanitize(proposal, injuries: context.activeInjuries)
     }
@@ -64,7 +63,7 @@ enum WorkoutPlanner {
     // sombrearía la función global de Swift para todo el archivo.
     private static func above(_ bpm: Int?) -> String { bpm.map { " · >\($0) ppm" } ?? "" }
 
-    private static func rawProposal(health: HealthStore, imports: ImportStore, checkIn: DailyCheckIn? = nil, context: TwinContext, now: Date = Date()) -> ProposedWorkout {
+    private static func rawProposal(health: HealthCalculationSnapshot, imports: ImportCalculationSnapshot, checkIn: DailyCheckIn? = nil, context: TwinContext, now: Date = Date()) -> ProposedWorkout {
         let assessment = TwinEngine.assess(health: health, imports: imports, checkIn: checkIn, context: context, now: now)
         let plan = TrainingPlanEngine.status(health: health, imports: imports, readiness: assessment.score,
                                              muscles: assessment.muscles, checkIn: checkIn, context: context,
@@ -83,7 +82,7 @@ enum WorkoutPlanner {
     /// cómo se construye.
     static func proposal(for kind: PlannedSessionKind, pattern: StrengthPattern?, upperBodyOnlyToday: Bool,
                          block: TrainingBlock, isDeload: Bool, readiness: Int, rationale: String,
-                         muscles: [MuscleReadiness], health: HealthStore, imports: ImportStore,
+                         muscles: [MuscleReadiness], health: HealthCalculationSnapshot, imports: ImportCalculationSnapshot,
                          context: TwinContext, concurrentDay: ConcurrentDayGuidance? = nil,
                          now: Date = Date()) -> ProposedWorkout {
         let built = session(for: kind, pattern: pattern, upperBodyOnlyToday: upperBodyOnlyToday,
@@ -152,7 +151,7 @@ enum WorkoutPlanner {
     /// minutos de brick Y separación suficiente de la última sesión clave).
     static func session(for kind: PlannedSessionKind, pattern: StrengthPattern?, upperBodyOnlyToday: Bool,
                         block: TrainingBlock, isDeload: Bool, readiness: Int, rationale: String,
-                        muscles: [MuscleReadiness], health: HealthStore, imports: ImportStore,
+                        muscles: [MuscleReadiness], health: HealthCalculationSnapshot, imports: ImportCalculationSnapshot,
                         context: TwinContext, now: Date = Date()) -> ProposedWorkout {
         let profile = context.profile
         let deload = isDeload
@@ -372,7 +371,7 @@ enum WorkoutPlanner {
     // fuerza de tren superior con margen", que es la situación OPUESTA (ahí
     // el plan sí pide entrenar), así que el match podía abrir este menú de
     // descanso en un día en el que tocaba fuerza.
-    private static func afterUpperBodyOptions(health: HealthStore, imports: ImportStore, context: TwinContext,
+    private static func afterUpperBodyOptions(health: HealthCalculationSnapshot, imports: ImportCalculationSnapshot, context: TwinContext,
                                               zones: HeartRateZoneBoundaries?, now: Date) -> ProposedWorkout {
         // hoursSinceLastCompleted only looks at HealthKit data (by
         // design, elsewhere) — a session logged only in Hevy, with
@@ -604,7 +603,7 @@ enum WorkoutPlanner {
     // leyendo el singleton global — así que un perfil inyectado (un test, o
     // una simulación con otro perfil) elegía ejercicios según los objetivos
     // reales de la app, no según los que se le pasaron.
-    static func gym(for pattern: StrengthPattern, imports: ImportStore, light: Bool, muscles: [MuscleReadiness],
+    static func gym(for pattern: StrengthPattern, imports: ImportCalculationSnapshot, light: Bool, muscles: [MuscleReadiness],
                     goals: [TrainingGoal]) -> ProposedWorkout {
         // PR8: el patrón llega como StrengthPattern, no como el titular en
         // español del que había que deducirlo. El `else` de aquí era el
@@ -840,7 +839,7 @@ enum WorkoutPlanner {
     // `qualitySessionModality`.
     // reviews inyectado por el mismo motivo, y con la misma forma que los
     // raceDayProtocol de más abajo ya usan — no WorkoutReviewStore.shared.
-    static func intervalPrescription(phase: TrainingPhase, progress: Double, health: HealthStore, hrFloor: String,
+    static func intervalPrescription(phase: TrainingPhase, progress: Double, health: HealthCalculationSnapshot, hrFloor: String,
                                      modality: QualitySessionModality = .flatIntervals,
                                      reviews: [WorkoutReview])
         -> (prescription: String, cue: String, basisNote: String) {
@@ -972,7 +971,7 @@ enum WorkoutPlanner {
     // two disconnected guesses — and stays honest when that number is
     // still the generic placeholder (no swim history yet).
     private static func swimWorkout(phase: TrainingPhase, progress: Double, deload: Bool,
-                                    targetKilometers: Double?, health: HealthStore, muscles: [MuscleReadiness],
+                                    targetKilometers: Double?, health: HealthCalculationSnapshot, muscles: [MuscleReadiness],
                                     profile: AthletePlanProfile, now: Date) -> ProposedWorkout {
         let band = swimBand(phase: phase, targetKilometers: targetKilometers)
         let recentLongestSwim = TrainingPlanEngine.recentLongestSessionMinutes(health.workoutHistory, activity: "Natación", now: now)
@@ -1021,7 +1020,7 @@ enum WorkoutPlanner {
     // just accumulating time, mirroring how running's build-specific phase
     // asks for threshold pace instead of generic volume.
     private static func bikeWorkout(phase: TrainingPhase, progress: Double, deload: Bool, targetKilometers: Double?,
-                                    health: HealthStore, muscles: [MuscleReadiness], profile: AthletePlanProfile,
+                                    health: HealthCalculationSnapshot, muscles: [MuscleReadiness], profile: AthletePlanProfile,
                                     zoneRange: String, zoneFloor: String, now: Date) -> ProposedWorkout {
         let band = bikeBand(phase: phase, targetKilometers: targetKilometers)
         let recentLongestBike = TrainingPlanEngine.recentLongestSessionMinutes(health.workoutHistory, activity: "Ciclismo", now: now)
@@ -1104,7 +1103,7 @@ enum WorkoutPlanner {
     // nutrition, transition, stop criteria), never a workout to perform.
     // Branches by the goal's own kind since a running race, HYROX, and a
     // triathlon/Ironman each need a genuinely different protocol shape.
-    private static func raceDayProtocol(event: TrainingGoal, health: HealthStore, imports: ImportStore, reviews: [WorkoutReview], now: Date) -> ProposedWorkout {
+    private static func raceDayProtocol(event: TrainingGoal, health: HealthCalculationSnapshot, imports: ImportCalculationSnapshot, reviews: [WorkoutReview], now: Date) -> ProposedWorkout {
         switch event.kind {
         case .triathlon, .ironman: return triathlonRaceDayProtocol(event: event, health: health, reviews: reviews, now: now)
         case .hyrox: return hyroxRaceDayProtocol(event: event, health: health, imports: imports, reviews: reviews, now: now)
@@ -1112,7 +1111,7 @@ enum WorkoutPlanner {
         }
     }
 
-    private static func runningRaceDayProtocol(event: TrainingGoal, health: HealthStore, reviews: [WorkoutReview], now: Date) -> ProposedWorkout {
+    private static func runningRaceDayProtocol(event: TrainingGoal, health: HealthCalculationSnapshot, reviews: [WorkoutReview], now: Date) -> ProposedWorkout {
         let running = RunningPerformanceEngine.summarize(workouts: health.workoutHistory, zones: health.runningHeartRateZones, reviews: reviews, now: now)
         let forecast: RaceForecast?
         switch event.kind {
@@ -1145,7 +1144,7 @@ enum WorkoutPlanner {
         )
     }
 
-    private static func triathlonRaceDayProtocol(event: TrainingGoal, health: HealthStore, reviews: [WorkoutReview], now: Date) -> ProposedWorkout {
+    private static func triathlonRaceDayProtocol(event: TrainingGoal, health: HealthCalculationSnapshot, reviews: [WorkoutReview], now: Date) -> ProposedWorkout {
         let distance = event.resolvedTriathlonDistance ?? .olympic
         let running = RunningPerformanceEngine.summarize(workouts: health.workoutHistory, zones: health.runningHeartRateZones, reviews: reviews, now: now)
         let forecast = TriathlonForecastEngine.forecast(distance: distance, running: running, workouts: health.workoutHistory, courseDetails: event.courseDetails, now: now)
@@ -1176,7 +1175,7 @@ enum WorkoutPlanner {
         )
     }
 
-    private static func hyroxRaceDayProtocol(event: TrainingGoal, health: HealthStore, imports: ImportStore, reviews: [WorkoutReview], now: Date) -> ProposedWorkout {
+    private static func hyroxRaceDayProtocol(event: TrainingGoal, health: HealthCalculationSnapshot, imports: ImportCalculationSnapshot, reviews: [WorkoutReview], now: Date) -> ProposedWorkout {
         let running = RunningPerformanceEngine.summarize(workouts: health.workoutHistory, zones: health.runningHeartRateZones, reviews: reviews, now: now)
         let forecast = HyroxForecastEngine.forecast(running: running, workouts: imports.workouts, division: event.hyroxDivision ?? .open, now: now)
         var exercises = [ProposedExercise(name: "Calentamiento", prescription: "10–15 min progresivo + movilidad de cadera y hombro", cue: "Nada nuevo hoy")]

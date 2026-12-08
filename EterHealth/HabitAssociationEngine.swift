@@ -201,7 +201,7 @@ enum HabitAssociationEngine {
         return min(3, points)
     }
 
-    @MainActor static func analyze(
+    nonisolated static func analyze(
         events: [LifestyleEvent], alcohol: [AlcoholSample],
         hrv: [TrendPoint], restingHeartRate: [TrendPoint], sleep: [TrendPoint],
         respiratoryRate: [TrendPoint] = [], wristTemperature: [TrendPoint] = [],
@@ -341,7 +341,7 @@ enum HabitAssociationEngine {
         return result
     }
 
-    @MainActor private static func occurrences(events: [LifestyleEvent], alcohol: [AlcoholSample],
+    nonisolated private static func occurrences(events: [LifestyleEvent], alcohol: [AlcoholSample],
                                                sleepSchedule: [NightlySleepSchedule]) -> [HabitOccurrence] {
         let calendar = Calendar.current
         var result: [HabitOccurrence] = []
@@ -380,7 +380,7 @@ enum HabitAssociationEngine {
     /// presentes al acostarse. Usa la hora real de esa noche cuando existe;
     /// si falta, recurre a la mediana personal y finalmente a las 23:00.
     /// No existe ya ningún corte arbitrario de las 14:00.
-    @MainActor static func caffeineOccurrences(
+    nonisolated static func caffeineOccurrences(
         events: [LifestyleEvent], sleepSchedule: [NightlySleepSchedule]
     ) -> [HabitOccurrence] {
         let calendar = Calendar.current

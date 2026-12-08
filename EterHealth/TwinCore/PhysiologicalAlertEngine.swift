@@ -87,7 +87,7 @@ enum PhysiologicalAlertEngine {
         )
     }
 
-    @MainActor static func evaluate(profile: PersonalBaselineProfile, checkIn: DailyCheckIn?, now: Date = Date()) -> PhysiologicalAlert? {
+    nonisolated static func evaluate(profile: PersonalBaselineProfile, checkIn: DailyCheckIn?, now: Date = Date()) -> PhysiologicalAlert? {
         evaluate(
             signals: [
                 signal(profile.hrv, unit: "ms"),

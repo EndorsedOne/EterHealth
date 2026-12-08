@@ -97,9 +97,8 @@ struct DailyTraining: Identifiable {
     let load: Double
 }
 
-@MainActor
-enum PerformanceEngine {
-    static func summarize(health: HealthStore, imports: ImportStore, now: Date = Date()) -> PerformanceSummary {
+nonisolated enum PerformanceEngine {
+    static func summarize(health: HealthCalculationSnapshot, imports: ImportCalculationSnapshot, now: Date = Date()) -> PerformanceSummary {
         let calendar = Calendar.current
         let seven = calendar.date(byAdding: .day, value: -7, to: now)!
         let fourteen = calendar.date(byAdding: .day, value: -14, to: now)!
@@ -151,7 +150,7 @@ enum PerformanceEngine {
     // LifestyleFactorStore/WorkoutReviewStore/InjuryStore singleton
     // instances — same required-injection reasoning as TwinEngine.assess,
     // bundled into one TwinContext since PR1.5.
-    static func balance(health: HealthStore, imports: ImportStore, context: TwinContext,
+    static func balance(health: HealthCalculationSnapshot, imports: ImportCalculationSnapshot, context: TwinContext,
                         now: Date = Date()) -> TrainingBalance {
         let goalProfile = context.profile
         let summary = summarize(health: health, imports: imports, now: now)

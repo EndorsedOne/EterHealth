@@ -113,7 +113,8 @@ struct ContentView: View {
                     StrengthTrainingView(
                         assessment: assessment, plan: plan,
                         goalDistances: dashboard.goalDistances, performance: performance,
-                        anchorLifts: dashboard.anchorLiftTrends, mesocycleReview: dashboard.mesocycleReview
+                        anchorLifts: dashboard.anchorLiftTrends, mesocycleReview: dashboard.mesocycleReview,
+                        forecasts: dashboard.forecasts
                     )
                 } else if selectedTab == 2 {
                     deferredTab(title: "Preparando entrenamiento", systemImage: "dumbbell.fill")
@@ -351,16 +352,15 @@ struct ContentView: View {
                    travel: travel.episodeForEvaluation(), travelHistory: travel.episodes)
     }
 
-    private func refreshDashboard() {
-        guard health.authorizationRequested else { return }
-        dashboard.refresh(health: health, imports: imports, checkIn: checkIns.entry(),
+    private func refreshDashboard() async -> Bool {
+        guard health.authorizationRequested else { return false }
+        return await dashboard.refresh(health: health, imports: imports, checkIn: checkIns.entry(),
                          profile: goals.profile, events: lifestyle.events, reviews: workoutReviews.reviews,
                          activeInjuries: injuries.active, calibration: twinStates.calibration,
                          personalAnchor: twinStates.personalAnchor(),
                          travel: travel.episodeForEvaluation(), travelHistory: travel.episodes,
-                         basalMetabolicRateKcal: inBody.latest?.basalMetabolicRateKcal)
-        dashboard.refreshMesocycle(snapshots: planHistory.snapshots, workouts: imports.workouts,
-                                   profile: goals.profile, health: health, imports: imports)
+                         basalMetabolicRateKcal: inBody.latest?.basalMetabolicRateKcal,
+                         snapshots: planHistory.snapshots)
     }
 
     private func scheduleDashboardRefresh(includeBackup: Bool = false) {
@@ -384,7 +384,7 @@ struct ContentView: View {
                 Task { await health.loadExtendedHistory(profile: goals.profile) }
                 return
             }
-            refreshDashboard()
+            guard await refreshDashboard(), !Task.isCancelled else { return }
             await Task.yield()
             captureCurrentPlanIfNeeded()
             await Task.yield()
@@ -569,12 +569,7 @@ struct ContentView: View {
     }
 
     @ViewBuilder private var blockAdherenceCard: some View {
-        let healthSessions = health.workoutHistory.filter { !imports.isHealthKitMirror($0) && !$0.source.localizedCaseInsensitiveContains("hevy") }
-        let summary = BlockAdherenceEngine.summarize(
-            snapshots: planHistory.snapshots,
-            strengthDates: imports.workouts.map(\.start) + healthSessions.filter { TrainingPlanEngine.isStrengthWorkout($0) }.map(\.date),
-            aerobicDates: healthSessions.filter { !TrainingPlanEngine.isStrengthWorkout($0) }.map(\.date))
-        if summary.observedDays > 0 {
+        if let summary = dashboard.blockAdherence, summary.observedDays > 0 {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Plan frente a realizado · 28 días").font(.subheadline.bold())
                 HStack(alignment: .firstTextBaseline) {
@@ -610,7 +605,7 @@ struct ContentView: View {
     // ensanchando la ya pesada cadena de modificadores del TabView.
     private var backupChangeTrigger: some View {
         Color.clear
-            .onReceive(planHistory.objectWillChange) { _ in EterBackupManager.markAutomaticBackupPending() }
+            .onReceive(planHistory.objectWillChange) { _ in scheduleDashboardRefresh(includeBackup: true) }
             .onReceive(strengthRoutines.objectWillChange) { _ in EterBackupManager.markAutomaticBackupPending() }
             .onReceive(injuries.objectWillChange) { _ in EterBackupManager.markAutomaticBackupPending() }
             .onReceive(travel.objectWillChange) { _ in EterBackupManager.markAutomaticBackupPending() }
@@ -870,13 +865,8 @@ struct ContentView: View {
 
 
     @ViewBuilder private var performanceBlockHero: some View {
-        if let performance = dashboard.performance, let plan = dashboard.plan {
-            let sessions = health.workoutHistory.filter {
-                !imports.isHealthKitMirror($0) && !$0.source.localizedCaseInsensitiveContains("hevy")
-            }
-            let adherence = BlockAdherenceEngine.summarize(snapshots: planHistory.snapshots,
-                strengthDates: imports.workouts.map(\.start) + sessions.filter { TrainingPlanEngine.isStrengthWorkout($0) }.map(\.date),
-                aerobicDates: sessions.filter { !TrainingPlanEngine.isStrengthWorkout($0) }.map(\.date))
+        if let performance = dashboard.performance, let plan = dashboard.plan,
+           let adherence = dashboard.blockAdherence {
             let tone = dashboard.assessment.map { DecisionAppearance.color(assessment: $0, plan: plan) } ?? Color.secondary
             VStack(alignment: .leading, spacing: 12) {
                 Text("TU BLOQUE").font(.caption.bold()).tracking(1.5).foregroundStyle(tone)
@@ -1553,41 +1543,18 @@ struct ContentView: View {
     // LifestyleFactorStore/WorkoutReviewStore/InjuryStore/TwinStateStore
     // internally — twinContext above bundles the real values read from
     // them once, so the several call sites below don't each repeat them.
-    private func weekAhead(checkIn: DailyCheckIn?, override: TrainingPlanEngine.DecisionOverride? = nil) -> [TrainingPlanEngine.DayForecast] {
-        TrainingPlanEngine.weekAhead(health: health, imports: imports, checkIn: checkIn, context: twinContext, override: override)
-    }
-
-    private func simulateDecision(_ decision: SimulatedDecision, checkIn: DailyCheckIn?) -> DecisionSimulation {
-        DecisionSimulatorEngine.simulate(decision, health: health, imports: imports, checkIn: checkIn,
-                                         profile: goals.profile, events: lifestyle.events, reviews: workoutReviews.reviews,
-                                         activeInjuries: injuries.active, calibration: twinStates.calibration,
-                                         personalAnchor: twinStates.personalAnchor(),
-                                         travel: travel.episodeForEvaluation(), travelHistory: travel.episodes)
-    }
 
     // El simulador de decisión de entrenamiento vive DENTRO de "Próximos 7 días":
     // eliges una opción en su propio selector y la semana se recalcula al momento,
     // sin una tarjeta aparte ni un toggle "Simulación". nil = tu plan real.
     private var weekAheadCard: some View {
-        let week = weekAhead(checkIn: checkIns.entry())
-        let simulation = simulatedDecision.map { simulateDecision($0, checkIn: checkIns.entry()) }
-        let simulatedWeek = simulation.map { weekAhead(checkIn: checkIns.entry(), override: $0.weekAheadOverride) }
-        // Recuperación por grupo muscular a 24h — solo tiene sentido en "Descansar"
-        // (proyección de descanso, sin entrenamiento nuevo). Se compara hoy vs +24h
-        // con el mismo modelo de fatiga, que ya incluye lo entrenado hoy.
-        let muscleRecovery: [MuscleRecoveryRow]? = {
-            guard simulatedDecision == .rest else { return nil }
-            let today = TwinEngine.projectedMuscles(imports: imports, health: health, hoursAhead: 0)
-            let tomorrow = TwinEngine.projectedMuscles(imports: imports, health: health, hoursAhead: 24)
-            let tomorrowByName = Dictionary(uniqueKeysWithValues: tomorrow.map { ($0.name, $0.readiness) })
-            return today
-                .map { MuscleRecoveryRow(name: $0.name, now: $0.readiness, tomorrow: tomorrowByName[$0.name] ?? $0.readiness) }
-                .filter { $0.tomorrow > $0.now }
-                .sorted { ($0.tomorrow - $0.now) > ($1.tomorrow - $1.now) }
-        }()
-        return WeekAheadStripView(realDays: week, simulatedDays: simulatedWeek,
-                                  decision: $simulatedDecision, decisionSimulation: simulation,
-                                  muscleRecovery: muscleRecovery)
+        WeekAheadStripView(realDays: Array(dashboard.forecasts.prefix(7)), simulatedDays: dashboard.simulatedForecasts,
+                          decision: $simulatedDecision, decisionSimulation: dashboard.decisionSimulation,
+                          muscleRecovery: dashboard.muscleRecovery)
+            .task(id: "\(dashboard.revision)-\(simulatedDecision?.rawValue ?? "real")") {
+                await dashboard.refreshSimulation(simulatedDecision, health: health, imports: imports,
+                    checkIn: checkIns.entry(), context: twinContext)
+            }
     }
 
     private var dailyCheckInCard: some View {

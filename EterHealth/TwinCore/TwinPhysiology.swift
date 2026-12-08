@@ -31,7 +31,7 @@ import Foundation
 // (or the current [MuscleReadiness]) passed as its own, separate
 // parameter — never merged into this one. Do not add recentSets/
 // lastTrained to TwinPhysiology to "simplify" a call site.
-struct TwinPhysiology: Equatable {
+nonisolated struct TwinPhysiology: Equatable {
     var fitnessAerobic: Double       // EWMA semanal-equivalente, τ ≈ 42 días
     var fatigueAerobic: Double       // τ ≈ 7 días
     var fitnessStrength: Double      // τ ≈ 28 días
@@ -275,9 +275,8 @@ extension TwinPhysiology {
     // PerformanceEngine.summarize/ewmaWeeklyEquivalent), nunca avanzado con
     // step() desde un punto de partida arbitrario. step() es solo para
     // proyectar hacia delante desde esta base real.
-    // @MainActor (not nonisolated like step() above): reads HealthStore/
-    // ImportStore, which are themselves main-actor-isolated.
-    @MainActor static func derive(health: HealthStore, imports: ImportStore, muscleReadiness: [MuscleReadiness],
+    // Reads only immutable snapshots, like the other pure engine entries.
+    static func derive(health: HealthCalculationSnapshot, imports: ImportCalculationSnapshot, muscleReadiness: [MuscleReadiness],
                        hrvDeviation: Double = 0, restingHeartRateDeviation: Double = 0,
                        sleepDebtHours: Double, illness: Bool,
                        travel: TravelImpact = .none, now: Date = Date()) -> TwinPhysiology {

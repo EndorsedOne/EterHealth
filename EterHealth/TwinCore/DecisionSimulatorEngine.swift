@@ -70,8 +70,7 @@ struct DecisionProjectionDay: Identifiable {
     let guidance: String
 }
 
-@MainActor
-enum DecisionSimulatorEngine {
+nonisolated enum DecisionSimulatorEngine {
     // TwinCore: profile/events/reviews/activeInjuries/calibration/
     // personalAnchor used to come from GoalStore/LifestyleFactorStore/
     // WorkoutReviewStore/InjuryStore/TwinStateStore singleton instances,
@@ -91,7 +90,7 @@ enum DecisionSimulatorEngine {
     // mientras el plan lo está limitando. Es el único sitio del pipeline que
     // no hereda TwinContext del call site, y por tanto el único que podía
     // desincronizarse en silencio.
-    static func simulate(_ decision: SimulatedDecision, health: HealthStore, imports: ImportStore, checkIn: DailyCheckIn?,
+    static func simulate(_ decision: SimulatedDecision, health: HealthCalculationSnapshot, imports: ImportCalculationSnapshot, checkIn: DailyCheckIn?,
                         profile: AthletePlanProfile, events: [LifestyleEvent], reviews: [WorkoutReview],
                         activeInjuries: [InjuryRecord], calibration: TwinCalibration, personalAnchor: PersonalReadinessAnchor,
                         travel: TravelEpisode?, travelHistory: [TravelEpisode], now: Date = Date()) -> DecisionSimulation {
@@ -234,7 +233,7 @@ enum DecisionSimulatorEngine {
     // same generic same-day modifiers TwinEngine already applies for these —
     // so "what if I do this tonight" and "what actually happened after I did
     // this" are one consistent model, not two disconnected guesses.
-    private static func simulateLifestyle(_ decision: SimulatedDecision, health: HealthStore, imports: ImportStore, checkIn: DailyCheckIn?,
+    private static func simulateLifestyle(_ decision: SimulatedDecision, health: HealthCalculationSnapshot, imports: ImportCalculationSnapshot, checkIn: DailyCheckIn?,
                                           profile: AthletePlanProfile, events: [LifestyleEvent], reviews: [WorkoutReview],
                                           activeInjuries: [InjuryRecord], calibration: TwinCalibration, personalAnchor: PersonalReadinessAnchor,
                                           travel: TravelEpisode?, travelHistory: [TravelEpisode], now: Date = Date()) -> DecisionSimulation {
@@ -394,7 +393,7 @@ enum DecisionSimulatorEngine {
     // simplification: what changes with the decision is the acute/chronic
     // starting point (already reflected above), not what gets recommended
     // several days out.
-    private static func forwardPlanLoads(health: HealthStore, imports: ImportStore, checkIn: DailyCheckIn?,
+    private static func forwardPlanLoads(health: HealthCalculationSnapshot, imports: ImportCalculationSnapshot, checkIn: DailyCheckIn?,
                                          context: TwinContext, now: Date, count: Int) -> [DualLoad] {
         let week = TrainingPlanEngine.weekAhead(health: health, imports: imports, checkIn: checkIn,
                                                 context: context, now: now, days: min(7, count + 2))

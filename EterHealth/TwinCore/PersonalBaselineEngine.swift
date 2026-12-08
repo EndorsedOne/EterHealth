@@ -30,9 +30,8 @@ struct PersonalBaselineProfile {
     }
 }
 
-@MainActor
-enum PersonalBaselineEngine {
-    static func profile(health: HealthStore, imports: ImportStore, now: Date = Date()) -> PersonalBaselineProfile {
+nonisolated enum PersonalBaselineEngine {
+    static func profile(health: HealthCalculationSnapshot, imports: ImportCalculationSnapshot, now: Date = Date()) -> PersonalBaselineProfile {
         PersonalBaselineProfile(
             hrv: metric(name: "HRV", points: health.hrvHistory, now: now, favorableHigh: true),
             restingHeartRate: metric(name: "Pulso en reposo", points: health.restingHeartRateHistory, now: now, favorableHigh: false),
@@ -107,7 +106,7 @@ enum PersonalBaselineEngine {
         )
     }
 
-    private static func learnedRecovery(imports: ImportStore) -> [String: Double] {
+    private static func learnedRecovery(imports: ImportCalculationSnapshot) -> [String: Double] {
         let muscles = ["Cuádriceps", "Glúteos", "Isquios", "Pecho", "Espalda", "Hombros", "Bíceps", "Tríceps", "Core", "Gemelos"]
         let sorted = imports.workouts.sorted { $0.start < $1.start }
         var observations: [String: [(hours: Double, ratio: Double)]] = [:]
