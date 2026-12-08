@@ -206,7 +206,8 @@ enum RunningSessionStructureEngine {
         let requiredProminence = max(Policy.minimumHeartProminence,
                                      (high - low) * Policy.relativeHeartProminence)
         let candidates = heartPeakCandidates(smoothed, requiredProminence: requiredProminence)
-        let peaks = suppressNearbyPeaks(candidates, minimumSeparation: Policy.minimumPeakSeparation)
+        let nearbyPeaks = suppressNearbyPeaks(candidates, minimumSeparation: Policy.minimumPeakSeparation)
+        let peaks = consolidateUnrecoveredCrests(nearbyPeaks, in: smoothed)
         guard peaks.count >= Policy.minimumRepeatedBouts else { return nil }
 
         // Retain the dominant repeated sequence. A broad tolerance permits
@@ -331,6 +332,26 @@ enum RunningSessionStructureEngine {
         }
         accepted.append(clusterBest)
         return accepted
+    }
+
+    /// Two local maxima on one long crest are not two efforts. Consolidate
+    /// them BEFORE estimating cadence: a duplicate peak can otherwise split
+    /// the periodic chain, and the later recovery filter cannot restore the
+    /// discarded real repetitions. Reuse the existing recovery-depth rule;
+    /// no weaker prominence or cadence thresholds are introduced.
+    private static func consolidateUnrecoveredCrests(_ peaks: [HeartPeak],
+                                                     in points: [RunningSignalPoint]) -> [HeartPeak] {
+        var result: [HeartPeak] = []
+        for peak in peaks {
+            if let previous = result.last,
+               let valley = points[previous.index...peak.index].map(\.value).min(),
+               min(previous.point.value - valley, peak.point.value - valley) < Policy.minimumLocalRecoveryDepth {
+                if peak.point.value > previous.point.value { result[result.count - 1] = peak }
+            } else {
+                result.append(peak)
+            }
+        }
+        return result
     }
 
     private static func dominantPeakSequence(_ peaks: [HeartPeak]) -> [HeartPeak] {

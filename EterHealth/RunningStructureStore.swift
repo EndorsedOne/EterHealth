@@ -14,9 +14,9 @@ struct RunningStructureKnowledge: Codable, Identifiable, Equatable {
 @MainActor
 final class RunningStructureStore {
     static let shared = RunningStructureStore()
-    // v6 also requires the repeated upper responses to rise meaningfully above
-    // the session median. This rejects steady Z2 plateaus with small wiggles.
-    static let currentDetectorVersion = 6
+    // v7 consolidates multiple crests without local recovery BEFORE cadence
+    // selection. Reanalyze v6 positives/negatives; keep its Z2 safeguards.
+    static let currentDetectorVersion = 7
 
     private(set) var records: [RunningStructureKnowledge] = []
     private let url: URL
