@@ -60,6 +60,13 @@ struct TravelView: View {
     var body: some View {
         NavigationStack {
             List {
+                if let issue = travel.persistenceIssue {
+                    Section("Historial protegido") {
+                        Label(issue, systemImage: "exclamationmark.shield")
+                            .font(.callout).foregroundStyle(.orange)
+                        Button("Reintentar lectura") { travel.reloadFromDisk() }
+                    }
+                }
                 if let current = travel.currentEpisode(at: now) {
                     Section("Viaje actual") {
                         CurrentTravelCard(episode: current, now: now, rates: profile.rates,
@@ -75,7 +82,7 @@ struct TravelView: View {
                     }
                 }
 
-                TravelResponseSection(profile: profile)
+                if travel.canWriteArchive { TravelResponseSection(profile: profile) }
 
                 let history = travel.completedEpisodes(at: now)
                 if !history.isEmpty {
@@ -119,6 +126,7 @@ struct TravelView: View {
                 ToolbarItem(placement: .topBarLeading) { Button("Cerrar") { dismiss() } }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { editor = .new } label: { Image(systemName: "plus") }
+                        .disabled(!travel.canWriteArchive)
                 }
             }
             .sheet(item: $editor) { editor in
@@ -601,6 +609,9 @@ struct TravelEpisodeEditorView: View {
     var body: some View {
         NavigationStack {
             Form {
+                if let issue = travel.persistenceIssue {
+                    Section("No se ha guardado") { Text(issue).foregroundStyle(.orange) }
+                }
                 Section("Viaje") {
                     TextField("Destino (p. ej. Tokio)", text: $draft.title)
                     NavigationLink {
@@ -718,7 +729,7 @@ struct TravelEpisodeEditorView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Guardar") { save() }.disabled(!canSave)
+                    Button("Guardar") { save() }.disabled(!canSave || !travel.canWriteArchive)
                 }
             }
         }
@@ -813,7 +824,7 @@ struct TravelEpisodeEditorView: View {
         // días. El store tiene además su propio guardarraíl (ver
         // TravelEpisodeStore.save), para que ningún call site futuro pueda
         // repetir el fallo desde otro sitio.
-        travel.save(TravelEpisode(
+        let saved = travel.save(TravelEpisode(
             id: episode.id, title: episode.title,
             homeTimeZoneID: episode.homeTimeZoneID, destinationTimeZoneID: episode.destinationTimeZoneID,
             // El itinerario COMPLETO. Pasar sólo ida y vuelta descartaba los
@@ -823,7 +834,7 @@ struct TravelEpisodeEditorView: View {
             expectedStayEndDate: episode.expectedStayEndDate, declaredStayPolicy: episode.declaredStayPolicy,
             isCancelled: episode.isCancelled, measuredOutcome: episode.measuredOutcome, note: episode.note
         ))
-        dismiss()
+        if saved { dismiss() }
     }
 }
 

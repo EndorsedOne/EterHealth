@@ -269,7 +269,7 @@ final class TravelLearningTests: XCTestCase {
     // MARK: - El store congela la medición
 
     func testTheFirstConfirmationWinsAndConfoundersAccumulate() {
-        let store = TravelEpisodeStore()
+        let store = isolatedTravelStore()
         for episode in store.episodes { store.delete(id: episode.id) }
         defer { for episode in store.episodes { store.delete(id: episode.id) } }
         let episode = measuredTokyo(index: 0, destinationDays: nil, homeDays: nil)
@@ -432,7 +432,7 @@ final class TravelLearningTests: XCTestCase {
         // estabilidad ya medidos — y para un viaje pasado la pérdida es
         // permanente, porque las series que los demostraban ya no están en la
         // ventana de 90 días de HealthKit.
-        let store = TravelEpisodeStore()
+        let store = isolatedTravelStore()
         for episode in store.episodes { store.delete(id: episode.id) }
         defer { for episode in store.episodes { store.delete(id: episode.id) } }
 
@@ -459,7 +459,7 @@ final class TravelLearningTests: XCTestCase {
         // Si el store cierra el episodio con el prior mientras el gemelo evalúa
         // con una tasa aprendida más LENTA, el motor se queda sin episodio
         // mientras todavía quedaba desajuste que contar.
-        let store = TravelEpisodeStore()
+        let store = isolatedTravelStore()
         for episode in store.episodes { store.delete(id: episode.id) }
         defer { for episode in store.episodes { store.delete(id: episode.id) } }
 
@@ -712,7 +712,7 @@ final class TravelLearningTests: XCTestCase {
         // precisamente los recuperados — así que el dashboard nunca inyectaba
         // ese viaje y la medición tardía no ocurría en uso real. El test de
         // PR17 no lo vio porque llamaba al motor directamente.
-        let store = TravelEpisodeStore()
+        let store = isolatedTravelStore()
         for episode in store.episodes { store.delete(id: episode.id) }
         defer { for episode in store.episodes { store.delete(id: episode.id) } }
 
@@ -865,7 +865,7 @@ final class TravelLearningTests: XCTestCase {
         // currentEpisode, y currentEpisode excluye los recuperados por diseño.
         // Se fija aquí para que nadie vuelva a escribir esa rama creyendo que
         // se muestra.
-        let store = TravelEpisodeStore()
+        let store = isolatedTravelStore()
         for episode in store.episodes { store.delete(id: episode.id) }
         defer { for episode in store.episodes { store.delete(id: episode.id) } }
 
@@ -886,7 +886,7 @@ final class TravelLearningTests: XCTestCase {
         // base TERMINAL (medida o estimada), nunca .inProgress ni
         // .notApplicable. Sin esta invariante la fila podría quedarse sin
         // texto justo en el caso que la review pedía hacer visible.
-        let store = TravelEpisodeStore()
+        let store = isolatedTravelStore()
         for episode in store.episodes { store.delete(id: episode.id) }
         defer { for episode in store.episodes { store.delete(id: episode.id) } }
 

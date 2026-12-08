@@ -1274,12 +1274,14 @@ struct ContentView: View {
     }
 
     private func exportBackup() {
-        let backup = EterBackupManager.make(imports: imports, checkIns: checkIns, lifestyle: lifestyle,
+        do {
+        let backup = try EterBackupManager.make(imports: imports, checkIns: checkIns, lifestyle: lifestyle,
                                              workoutReviews: workoutReviews, planHistory: planHistory,
                                              strengthRoutines: strengthRoutines, health: health, travel: travel,
                                              workoutEnrichments: workoutEnrichments, inBody: inBody)
         backupDocument = EterBackupDocument(backup: backup)
         showBackupExporter = true
+        } catch { backupMessage = error.localizedDescription }
     }
 
     private func importBackup(_ result: Result<[URL], any Error>) {
@@ -1295,11 +1297,13 @@ struct ContentView: View {
 
     private func restorePendingBackup(_ backup: EterBackup) {
         pendingBackup = nil
-        EterBackupManager.restore(backup, imports: imports, checkIns: checkIns, lifestyle: lifestyle,
+        do {
+        try EterBackupManager.restore(backup, imports: imports, checkIns: checkIns, lifestyle: lifestyle,
                                   workoutReviews: workoutReviews, planHistory: planHistory,
                                   strengthRoutines: strengthRoutines, travel: travel,
                                   workoutEnrichments: workoutEnrichments, inBody: inBody)
         backupMessage = "Restauración terminada. Se han procesado \(backup.totalRecords) registros."
+        } catch { backupMessage = error.localizedDescription }
     }
 
     private func configureAutomaticBackup(_ result: Result<[URL], any Error>) {

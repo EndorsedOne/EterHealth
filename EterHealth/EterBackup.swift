@@ -89,9 +89,12 @@ enum EterBackupError: LocalizedError {
     case invalidFormat
     case unsupportedVersion(Int)
     case automaticFolderUnavailable
+    case travelArchiveUnavailable
 
     var errorDescription: String? {
         switch self {
+        case .travelArchiveUnavailable:
+            return "El historial de viajes no se ha podido leer o guardar con seguridad. No se modifica la copia ni se restaura encima del original. Revisa Viajes."
         case .unreadableFile: return "El archivo no contiene una copia legible de Éter."
         case .invalidFormat: return "El archivo seleccionado no es una copia de Éter."
         case .unsupportedVersion(let version):
@@ -165,8 +168,9 @@ enum EterBackupManager {
                      lifestyle: LifestyleFactorStore, workoutReviews: WorkoutReviewStore,
                      planHistory: PlanHistoryStore, strengthRoutines: StrengthRoutineStore,
                      health: HealthStore, travel: TravelEpisodeStore,
-                     workoutEnrichments: WorkoutEnrichmentStore, inBody: InBodyStore) -> EterBackup {
-        EterBackup(
+                     workoutEnrichments: WorkoutEnrichmentStore, inBody: InBodyStore) throws -> EterBackup {
+        try requireReadableTravelArchive(travel)
+        return EterBackup(
             format: "eter-health-backup", schemaVersion: EterBackup.currentSchemaVersion,
             createdAt: Date(), importedWorkouts: imports.workouts, labResults: imports.labs,
             checkIns: checkIns.entries, lifestyleEvents: lifestyle.events,
@@ -186,7 +190,11 @@ enum EterBackupManager {
                         lifestyle: LifestyleFactorStore, workoutReviews: WorkoutReviewStore,
                         planHistory: PlanHistoryStore, strengthRoutines: StrengthRoutineStore,
                         travel: TravelEpisodeStore, workoutEnrichments: WorkoutEnrichmentStore,
-                        inBody: InBodyStore) {
+                        inBody: InBodyStore) throws {
+        try requireReadableTravelArchive(travel)
+        if let values = backup.travelEpisodes, !travel.restore(values) {
+            throw EterBackupError.travelArchiveUnavailable
+        }
         imports.restore(workouts: backup.importedWorkouts, labs: backup.labResults)
         checkIns.restore(backup.checkIns)
         lifestyle.restore(backup.lifestyleEvents)
@@ -197,7 +205,6 @@ enum EterBackupManager {
         if let injuryRecords = backup.injuryRecords { InjuryStore.shared.restore(injuryRecords) }
         if let dailyTwinStates = backup.dailyTwinStates { TwinStateStore.shared.restore(dailyTwinStates) }
         if let temperatureDeviationLogs = backup.temperatureDeviationLogs { TemperatureDeviationStore.shared.restore(temperatureDeviationLogs) }
-        if let travelEpisodes = backup.travelEpisodes { travel.restore(travelEpisodes) }
         if let values = backup.workoutEnrichments { workoutEnrichments.restore(values) }
         if let inBodyMeasurements = backup.inBodyMeasurements { inBody.restore(inBodyMeasurements) }
         if let runningStructures = backup.runningStructures { RunningStructureStore.shared.restore(runningStructures) }
@@ -240,7 +247,7 @@ enum EterBackupManager {
         guard let folder = try automaticFolderURL() else { throw EterBackupError.automaticFolderUnavailable }
         let access = folder.startAccessingSecurityScopedResource()
         defer { if access { folder.stopAccessingSecurityScopedResource() } }
-        let backup = make(
+        let backup = try make(
             imports: imports, checkIns: checkIns, lifestyle: lifestyle,
             workoutReviews: workoutReviews, planHistory: planHistory,
             strengthRoutines: strengthRoutines, health: health, travel: travel,
@@ -248,6 +255,7 @@ enum EterBackupManager {
         )
         let destination = folder.appendingPathComponent(automaticFilename, isDirectory: false)
         let encoded = try EterBackupCodec.encode(backup)
+        let existing = try VersionedFileArchive.readIfPresent(destination)
         // "Una copia al día" used to mean "never touch today's file again".
         // That left the dashboard stale after a later workout, check-in,
         // enrichment or even a schema upgrade. Keep one replaceable file, but
@@ -257,15 +265,28 @@ enum EterBackupManager {
         if !force,
            let last = automaticLastSuccess,
            Calendar.current.isDate(last, inSameDayAs: now),
-           let existing = try? Data(contentsOf: destination),
+           let existing,
            payloadsAreEquivalentIgnoringCaptureTime(existing, encoded) {
             defaults.set(false, forKey: pendingKey)
             return false
+        }
+        // Keep a previous full copy at least once per backup day. Detailed
+        // trip versions are additionally preserved on every travel write.
+        if let existing {
+            let newDay = automaticLastSuccess.map { !Calendar.current.isDate($0, inSameDayAs: now) } ?? true
+            let hasVersions = try VersionedFileArchive.hasVersions(beside: destination)
+            if newDay || !hasVersions {
+                try VersionedFileArchive.preserve(existing, beside: destination)
+            }
         }
         try encoded.write(to: destination, options: .atomic)
         defaults.set(now, forKey: lastSuccessKey)
         defaults.set(false, forKey: pendingKey)
         return true
+    }
+
+    static func requireReadableTravelArchive(_ travel: TravelEpisodeStore) throws {
+        guard travel.canWriteArchive else { throw EterBackupError.travelArchiveUnavailable }
     }
 
     nonisolated static func payloadsAreEquivalentIgnoringCaptureTime(_ lhs: Data, _ rhs: Data) -> Bool {

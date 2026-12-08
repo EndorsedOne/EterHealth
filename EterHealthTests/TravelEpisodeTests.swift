@@ -749,7 +749,7 @@ final class TravelEpisodeTests: XCTestCase {
     // MARK: - Store
 
     func testStorePicksTheStartedEpisodeAsTheCurrentOneAndDropsRecoveredAndCancelled() {
-        let store = TravelEpisodeStore()
+        let store = isolatedTravelStore()
         for episode in store.episodes { store.delete(id: episode.id) }
         defer { for episode in store.episodes { store.delete(id: episode.id) } }
 

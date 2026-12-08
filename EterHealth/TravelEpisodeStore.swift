@@ -12,13 +12,18 @@ import Foundation
 @MainActor
 final class TravelEpisodeStore: ObservableObject {
     @Published private(set) var episodes: [TravelEpisode] = []
+    @Published private(set) var persistenceIssue: String?
+    @Published private(set) var canWriteArchive = false
+    private let storageURL: URL
+    private var lastReadData: Data?
 
-    private var storageURL: URL {
-        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    init(storageURL: URL? = nil) {
+        self.storageURL = storageURL ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("travel-episodes.json")
+        load()
     }
 
-    init() { load() }
+    func reloadFromDisk() { load() }
 
     /// Las tasas aprendidas de los propios episodios que este store ya tiene.
     ///
@@ -44,21 +49,22 @@ final class TravelEpisodeStore: ObservableObject {
     /// que cada call site se acuerde, y olvidarlo una vez ya costó borrar
     /// aprendizaje histórico al editar una nota. Aquí la pérdida es imposible
     /// por construcción: para borrar una medición hay que borrar el episodio.
-    func save(_ episode: TravelEpisode) {
+    @discardableResult
+    func save(_ episode: TravelEpisode) -> Bool {
         var incoming = episode
         incoming.synchronizeCanonicalDestination()
         if incoming.measuredOutcome == nil,
            let existing = episodes.first(where: { $0.id == episode.id })?.measuredOutcome {
             incoming.measuredOutcome = existing
         }
-        episodes.removeAll { $0.id == episode.id }
-        episodes.append(incoming)
-        sortAndPersist()
+        var next = episodes.filter { $0.id != episode.id }
+        next.append(incoming)
+        return persist(next)
     }
 
-    func delete(id: UUID) {
-        episodes.removeAll { $0.id == id }
-        sortAndPersist()
+    @discardableResult
+    func delete(id: UUID) -> Bool {
+        persist(episodes.filter { $0.id != id })
     }
 
     /// Cancelar no es borrar: un viaje que no ocurrió sigue siendo
@@ -68,7 +74,7 @@ final class TravelEpisodeStore: ObservableObject {
     func cancel(id: UUID) {
         guard var episode = episodes.first(where: { $0.id == id }) else { return }
         episode.isCancelled = true
-        save(episode)
+        guard save(episode) else { return }
     }
 
     /// El viaje ACTUAL: el que sigue vivo en esta fecha. Cuando hay varios
@@ -194,7 +200,7 @@ final class TravelEpisodeStore: ObservableObject {
             .union(confounders).rawValue
         outcome.lastMeasuredAt = date
         episode.measuredOutcome = outcome
-        save(episode)
+        guard save(episode) else { return }
         let confirmedStop = episode.stops[stopIndex]
         Task { await TravelAdaptationNotifier.notifyConfirmed(episode: episode, stop: confirmedStop) }
     }
@@ -258,22 +264,77 @@ final class TravelEpisodeStore: ObservableObject {
         for id in pending { await backfillStability(for: id, health: health, imports: imports, now: now) }
     }
 
-    func restore(_ restored: [TravelEpisode]) {
-        for episode in restored { episodes.removeAll { $0.id == episode.id } }
-        episodes.append(contentsOf: restored)
-        sortAndPersist()
+    @discardableResult
+    func restore(_ restored: [TravelEpisode]) -> Bool {
+        let ids = Set(restored.map(\.id))
+        return persist(episodes.filter { !ids.contains($0.id) } + restored)
     }
 
-    private func sortAndPersist() {
-        // Más reciente primero, por salida de ida. Un episodio sin vuelos
-        // todavía (sólo husos y título) va al final en vez de romper el orden.
-        episodes.sort { ($0.outboundDeparture ?? .distantPast) > ($1.outboundDeparture ?? .distantPast) }
-        try? JSONEncoder().encode(episodes).write(to: storageURL, options: .atomic)
+    private func persist(_ proposed: [TravelEpisode]) -> Bool {
+        guard canWriteArchive else { return false }
+        let sorted = proposed.sorted { ($0.outboundDeparture ?? .distantPast) > ($1.outboundDeparture ?? .distantPast) }
+        do {
+            let existing = try VersionedFileArchive.readIfPresent(storageURL)
+            guard existing == lastReadData else { throw VersionedFileArchive.ArchiveError.changedExternally }
+            let encoded = try JSONEncoder().encode(sorted)
+            guard try JSONDecoder().decode([TravelEpisode].self, from: encoded) == sorted else {
+                throw VersionedFileArchive.ArchiveError.verificationFailed
+            }
+            if existing == encoded { episodes = sorted; return true }
+            if let existing { try VersionedFileArchive.preserve(existing, beside: storageURL) }
+            // Preserve the verified next state too, including the first save.
+            try VersionedFileArchive.preserve(encoded, beside: storageURL)
+            try encoded.write(to: storageURL, options: .atomic)
+            guard try Data(contentsOf: storageURL) == encoded else {
+                throw VersionedFileArchive.ArchiveError.verificationFailed
+            }
+            lastReadData = encoded
+            episodes = sorted // Publish only after a verified durable write.
+            persistenceIssue = nil
+            return true
+        } catch {
+            canWriteArchive = false
+            persistenceIssue = "No se pudo guardar el historial de viajes. Escritura y copias bloqueadas para protegerlo. \(error.localizedDescription)"
+            return false
+        }
     }
 
     private func load() {
-        guard let data = try? Data(contentsOf: storageURL),
-              let decoded = try? JSONDecoder().decode([TravelEpisode].self, from: data) else { return }
-        episodes = decoded
+        canWriteArchive = false
+        do {
+            guard let data = try VersionedFileArchive.readIfPresent(storageURL) else {
+                // Missing on first use is different from a failed read or an
+                // archive that disappeared while this store was alive.
+                guard lastReadData == nil, try !VersionedFileArchive.hasVersions(beside: storageURL) else {
+                    throw VersionedFileArchive.ArchiveError.changedExternally
+                }
+                episodes = []; persistenceIssue = nil; canWriteArchive = true
+                return
+            }
+            do {
+                let decoded = try JSONDecoder().decode([TravelEpisode].self, from: data)
+                episodes = decoded; lastReadData = data
+                persistenceIssue = nil; canWriteArchive = true
+            } catch {
+                // Salvage valid records for read-only display, never rewrite a
+                // partial array over the original. Unknown fields/values stay
+                // in the untouched original and its immutable version.
+                let preservation = Result { try VersionedFileArchive.preserve(data, beside: storageURL) }
+                if episodes.isEmpty, let records = try? JSONSerialization.jsonObject(with: data) as? [Any] {
+                    episodes = records.compactMap { record in
+                        guard let item = try? JSONSerialization.data(withJSONObject: record, options: .fragmentsAllowed) else { return nil }
+                        return try? JSONDecoder().decode(TravelEpisode.self, from: item)
+                    }
+                }
+                let versionNote: String
+                switch preservation {
+                case .success: versionNote = "Se ha conservado una copia del archivo original."
+                case .failure: versionNote = "No se pudo crear una copia adicional; el original no se ha modificado."
+                }
+                persistenceIssue = "No se pudo leer todo el historial de viajes. Modo solo lectura; guardado y copias bloqueados. \(versionNote)"
+            }
+        } catch {
+            persistenceIssue = "No se pudo abrir el historial de viajes; no se considera vacío. Guardado y copias bloqueados. \(error.localizedDescription)"
+        }
     }
 }
